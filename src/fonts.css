@@ -1,0 +1,33 @@
+@font-face {
+  font-family: 'DejaVu Sans';
+  font-weight: 400 500;
+  font-display: swap;
+  src: url('/fonts/DejaVuSans-UI-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'DejaVu Sans';
+  font-weight: 600 800;
+  font-display: swap;
+  src: url('/fonts/DejaVuSans-UI-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Noto UI';
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url('/fonts/NotoSansSC-UI-400.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto UI';
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: swap;
+  src: url('/fonts/NotoSansSC-UI-600.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Starfall Pixel';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/StarfallPixel-UI.woff2') format('woff2');
+}

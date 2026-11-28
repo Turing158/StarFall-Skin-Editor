@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+.cache/
+
+# Test output and local verification screenshots
+test-results/
+playwright-report/
+coverage/
+/artifacts/
+
+# Logs and local environment settings
+*.log
+.env
+.env.*
+!.env.example
+
+# Local agent instructions
+AGENTS.md
+
+# Python cache from maintenance scripts
+__pycache__/
+*.py[cod]
+
+# Editor temporary files and OS metadata
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

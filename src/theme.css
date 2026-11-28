@@ -1,0 +1,28 @@
+/* Minecraft Overworld — grass, spruce, stone and torchlight. */
+:root {
+  color-scheme: dark;
+  --font-body: 'DejaVu Sans', 'Noto UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-pixel: 'Starfall Pixel', 'Noto UI', monospace;
+  --font-mono: 'DejaVu Sans Mono', Consolas, 'Noto UI', monospace;
+  --page: #171b18;
+  --surface: #2c312c;
+  --raised: #363c35;
+  --well: #202620;
+  --edge: #4b5348;
+  --edge-dark: #101610;
+  --line: #444c42;
+  --ink: #f3f3dc;
+  --muted: #b3bcac;
+  --dim: #9aa591;
+  --grass: #b0de75;
+  --grass-hover: #c5ee8a;
+  --grass-edge: #7aa54f;
+  --grass-dark: #385034;
+  --on-grass: #192616;
+  --gold: #eac77c;
+  --focus: #ffe19d;
+  --error: #ffaaa0;
+  --stage: #3a453c;
+  --checker-light: #a2aba0;
+  --checker-dark: #899587;
+}
