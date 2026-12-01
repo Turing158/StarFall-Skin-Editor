@@ -168,10 +168,10 @@ test('3D picking paints the expected atlas pixel; transparent outer layer is ind
   await color(page, '#E01070');
   const point = await frontHeadPixel(page, 3, 3);
   await page.mouse.move(point.x, point.y);
-  await expect(page.getByText('头部 · 基础层 · 正面 · 11, 11', { exact: true })).toBeVisible();
+  await expect(page.getByText('头部 · 内层 · 正面 · 11, 11', { exact: true })).toBeVisible();
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => storedPixel(page, 11, 11)).toEqual([224, 16, 112, 255]);
-  await page.getByRole('button', { name: '外层 帽子、外套与细节', exact: true }).click();
+  await page.getByRole('button', { name: '外层', exact: true }).click();
   await color(page, '#1234FF');
   const outerPoint = await frontHeadPixel(page, 3, 3, true);
   await page.mouse.click(outerPoint.x, outerPoint.y);
@@ -180,6 +180,51 @@ test('3D picking paints the expected atlas pixel; transparent outer layer is ind
   await page.getByRole('button', { name: '橡皮 (E)', exact: true }).click();
   await page.mouse.click(outerPoint.x, outerPoint.y);
   await expect.poll(() => storedPixel(page, 43, 11)).toEqual([0, 0, 0, 0]);
+});
+
+test('shading shortcuts follow the picker and respect text fields, dialogs and export', async ({ page }) => {
+  const shadow = page.getByRole('button', { name: '阴影 (S)', exact: true });
+  const highlight = page.getByRole('button', { name: '高光 (D)', exact: true });
+  const picker = page.getByRole('button', { name: '取色 (I)', exact: true });
+  await picker.focus();
+  await page.keyboard.press('Tab');
+  await expect(shadow).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(highlight).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: '肤色', exact: true })).toBeFocused();
+
+  for (const mode of ['1', '2']) {
+    await page.keyboard.press(mode);
+    await page.keyboard.press('s');
+    await expect(shadow).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('slider', { name: '阴影不透明度', exact: true })).toBeVisible();
+    await page.keyboard.press('d');
+    await expect(highlight).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('slider', { name: '高光不透明度', exact: true })).toBeVisible();
+  }
+  await page.keyboard.press('Shift+S');
+  await expect(shadow).toHaveAttribute('aria-pressed', 'true');
+  const name = page.getByRole('textbox', { name: '作品名称', exact: true });
+  await name.fill('');
+  await name.pressSequentially('sd');
+  await expect(name).toHaveValue('sd');
+  await expect(shadow).toHaveAttribute('aria-pressed', 'true');
+  await name.press('Enter');
+
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
+  const help = page.getByRole('dialog', { name: '快捷键', exact: true });
+  await expect(help.locator('.shortcut-grid > div').filter({ hasText: '阴影' }).locator('kbd')).toHaveText('S');
+  await expect(help.locator('.shortcut-grid > div').filter({ hasText: '高光' }).locator('kbd')).toHaveText('D');
+  await page.keyboard.press('d');
+  await expect(shadow).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('d');
+  await expect(highlight).toHaveAttribute('aria-pressed', 'true');
+  const download = page.waitForEvent('download');
+  await page.keyboard.press('Control+s');
+  expect((await download).suggestedFilename()).toBe('sd.png');
+  await expect(highlight).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('skin tones and translucent shading work across 2D, 3D, history and refresh', async ({ page }) => {
@@ -196,7 +241,7 @@ test('skin tones and translucent shading work across 2D, 3D, history and refresh
   await click2D(page, 11, 11);
   await expect.poll(() => storedPixel(page, 11, 11)).toEqual([213, 160, 128, 255]);
 
-  const shadow = page.getByRole('button', { name: '阴影', exact: true });
+  const shadow = page.getByRole('button', { name: '阴影 (S)', exact: true });
   await shadow.click();
   const inspector = page.getByLabel('颜色与模型设置', { exact: true });
   const hex = page.getByRole('textbox', { name: '十六进制颜色' });
@@ -220,7 +265,7 @@ test('skin tones and translucent shading work across 2D, 3D, history and refresh
 
   await page.getByRole('button', { name: '3D 模型', exact: true }).click();
   const point = await frontHeadPixel(page, 3, 3);
-  const highlight = page.getByRole('button', { name: '高光', exact: true });
+  const highlight = page.getByRole('button', { name: '高光 (D)', exact: true });
   await highlight.click();
   const highlightSlider = inspector.getByRole('slider', { name: '高光不透明度', exact: true });
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -243,7 +288,7 @@ test('skin tones and translucent shading work across 2D, 3D, history and refresh
   await highlight.click();
   await expect(shadowSlider).toBeHidden();
   await expect(highlightSlider).toHaveValue('50');
-  await page.getByRole('button', { name: '外层 帽子、外套与细节', exact: true }).click();
+  await page.getByRole('button', { name: '外层', exact: true }).click();
   const outerPoint = await frontHeadPixel(page, 3, 3, true);
   await page.mouse.click(outerPoint.x, outerPoint.y);
   expect(await storedPixel(page, 43, 11)).toEqual([0, 0, 0, 0]);
@@ -319,6 +364,76 @@ test('pencil, fill and skin brushes retain separate colors and display them insi
   await expect(hex).toHaveValue('#2266CC');
   await expect(skin.locator('.tool-color-fill')).toHaveAttribute('fill', '#EAC3A3');
   await page.screenshot({ path: 'artifacts/independent-tool-colors-desktop.png', fullPage: true });
+});
+
+test('hair presets keep independent RGBA colors through painting, picking, history and refresh', async ({ page }) => {
+  const hair = page.getByRole('button', { name: '发色', exact: true });
+  const skin = page.getByRole('button', { name: '肤色', exact: true });
+  const palette = page.getByRole('dialog', { name: '发色', exact: true });
+  const skinPalette = page.getByRole('dialog', { name: '肤色', exact: true });
+  const hex = page.getByRole('textbox', { name: '十六进制颜色' });
+  const opacity = page.getByRole('slider', { name: '颜色不透明度', exact: true });
+  await color(page, '#CC2244');
+  await opacity.fill('40');
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await click2D(page, 12, 11);
+  await expect.poll(() => storedPixel(page, 12, 11)).toEqual([204, 34, 68, 102]);
+
+  await hair.click();
+  await expect(palette.getByRole('group', { name: '发色预设' }).getByRole('button')).toHaveCount(12);
+  await expect(palette.getByRole('button', { name: '发色 自然棕 #5C3A2A', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(palette).toBeHidden();
+  await expect(hair).toBeFocused();
+  await expect(hex).toHaveValue('#CC2244');
+  await hair.click();
+  await skin.click();
+  await expect(palette).toBeHidden();
+  await skinPalette.getByRole('button', { name: '肤色 自然 #D5A080', exact: true }).click();
+  await opacity.fill('60');
+  await hair.click();
+  await palette.getByRole('button', { name: '发色 自然棕 #5C3A2A', exact: true }).click();
+  await expect(page.locator('.color-tool-label')).toHaveText('发色');
+  await expect(opacity).toHaveValue('100');
+  await opacity.fill('50');
+  await hair.click();
+  await expect(palette.getByRole('button', { name: '发色 自然棕 #5C3A2A', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await palette.getByRole('button', { name: '发色 铜红 #9E4B30', exact: true }).click();
+  await expect(opacity).toHaveValue('50');
+  await expect(hair.locator('.tool-color-fill')).toHaveAttribute('fill', '#9E4B3080');
+  await click2D(page, 11, 11);
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([158, 75, 48, 128]);
+
+  await page.getByRole('button', { name: '取色 (I)', exact: true }).click();
+  await click2D(page, 12, 11);
+  await expect(hex).toHaveValue('#CC2244');
+  await expect(opacity).toHaveValue('40');
+  await expect(hair.locator('.tool-color-fill')).toHaveAttribute('fill', '#CC224466');
+  await skin.click();
+  await skinPalette.getByRole('button', { name: '肤色 自然 #D5A080', exact: true }).click();
+  await expect(opacity).toHaveValue('60');
+  await page.getByRole('button', { name: '填充 (G)', exact: true }).click();
+  await expect(hex).toHaveValue('#8CC8B5');
+  await expect(opacity).toHaveValue('100');
+  await hair.click();
+  await palette.getByRole('button', { name: '发色 墨黑 #211C1A', exact: true }).click();
+  await expect(opacity).toHaveValue('40');
+  await color(page, '#123456');
+  await page.getByRole('button', { name: '3D 模型', exact: true }).click();
+  const point = await frontHeadPixel(page, 3, 3);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([18, 52, 86, 102]);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([158, 75, 48, 128]);
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([18, 52, 86, 102]);
+  await page.getByRole('button', { name: '铅笔 (B)', exact: true }).click();
+  await expect(hex).toHaveValue('#CC2244');
+  await expect(opacity).toHaveValue('40');
+  await expect(hair.locator('.tool-color-fill')).toHaveAttribute('fill', '#12345666');
+  await page.reload();
+  await waitForSaved(page);
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([18, 52, 86, 102]);
 });
 
 test('color opacity follows each tool through drawing, picking, history and PNG export', async ({ page }) => {
@@ -440,8 +555,8 @@ test('rotation and zoom do not edit pixels; hidden body parts cannot be painted'
 });
 
 test('model changes, invalid imports and keyboard help show usable feedback', async ({ page }) => {
-  await page.getByRole('button', { name: '纤细 3 px', exact: true }).click();
-  await expect(page.getByRole('button', { name: '纤细 3 px', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('switch', { name: '手臂模型：标准 / 纤细', exact: true }).click();
+  await expect(page.getByRole('switch', { name: '手臂模型：标准 / 纤细', exact: true })).toBeChecked();
   await page.getByLabel('导入 PNG 皮肤文件').setInputFiles({ name: 'invalid.png', mimeType: 'image/png', buffer: Buffer.from('not a PNG') });
   await expect(page.getByRole('alert').filter({ hasText: '请选择 PNG 格式' })).toBeVisible();
   await page.getByRole('button', { name: '快捷键', exact: true }).click();
@@ -543,7 +658,7 @@ test('skin list expands the rail and switches saved/imported skins without losin
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '重做', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: '纤细 3 px', exact: true }).click();
+  await page.getByRole('switch', { name: '手臂模型：标准 / 纤细', exact: true }).click();
   await page.getByLabel('作品名称', { exact: true }).fill('保留的作品');
   await page.getByLabel('作品名称', { exact: true }).press('Enter');
   await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
@@ -592,7 +707,7 @@ test('skin list expands the rail and switches saved/imported skins without losin
   await expect(page.getByLabel('作品名称', { exact: true })).toHaveValue('蓝色皮肤');
   // The imported hat is still blue over the newly painted purple base.
   await expect.poll(() => avatarPixel(page)).toEqual([35, 90, 210, 255]);
-  await expect(page.getByRole('button', { name: '纤细 3 px', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('switch', { name: '手臂模型：标准 / 纤细', exact: true })).toBeChecked();
   await menu.click();
   await expect(list.getByRole('button', { name: /^选择皮肤：/ })).toHaveCount(2);
   await page.getByRole('button', { name: '3D 模型', exact: true }).click();
@@ -614,7 +729,10 @@ async function seedContextMenuSkins(page: Page) {
         for (const [index, name] of ['当前作品', '蓝色皮肤', '白色皮肤'].entries()) {
           const pixels = new Uint8ClampedArray(16384);
           pixels.set(index === 1 ? [35, 90, 210, 128] : [255, 255, 255, 255], (11 * 64 + 11) * 4);
-          const project = { ...original, id: `context-${index}`, name, pixels, savedAt: Date.now() - index };
+          const project = {
+            ...original, id: `context-${index}`, name, pixels, savedAt: Date.now() - index,
+            model: index === 1 ? 'slim' : 'classic', outerLayerMode: index === 1 ? 'head-only' : 'full',
+          };
           store.put(project, `skin:${project.id}`);
           if (index === 0) store.put(project, 'current');
         }
@@ -635,7 +753,7 @@ test('skin context menu supports keyboard navigation and exports or edits its ta
   const other = page.getByRole('button', { name: '选择皮肤：蓝色皮肤', exact: true });
   const menu = page.getByRole('menu', { name: '蓝色皮肤的操作', exact: true });
   await other.click({ button: 'right' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['编辑', '导出', '删除']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['编辑', '复制', '导出', '删除']);
   await expect(current).toHaveAttribute('aria-pressed', 'true');
   await expect(menu.getByRole('menuitem', { name: '编辑', exact: true })).toBeFocused();
   await page.keyboard.press('End');
@@ -674,6 +792,99 @@ test('skin context menu supports keyboard navigation and exports or edits its ta
   await expect(page.getByRole('button', { name: '皮肤列表', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByLabel('作品名称', { exact: true })).toHaveValue('蓝色皮肤');
   await expect.poll(() => storedPixel(page, 11, 11)).toEqual([35, 90, 210, 128]);
+});
+
+test('skin context menu copies independent skins with numbered names and current edits', async ({ page }) => {
+  test.setTimeout(90_000);
+  await seedContextMenuSkins(page);
+  const choice = (name: string) => page.getByRole('button', { name: `选择皮肤：${name}`, exact: true });
+  const library = page.getByRole('button', { name: /^(收起)?皮肤列表$/ });
+  const readSkins = () => page.evaluate(() => new Promise<Array<{
+    id: string; name: string; model: string; outerLayerMode: string; pixels: number[];
+  }>>((resolve, reject) => {
+    const request = indexedDB.open('skin-studio', 1);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('projects').objectStore('projects').getAll(IDBKeyRange.bound('skin:', 'skin:\uffff'));
+      read.onsuccess = () => {
+        db.close();
+        resolve(read.result.map(project => ({ ...project, pixels: Array.from(project.pixels) })));
+      };
+      read.onerror = () => { db.close(); reject(read.error); };
+    };
+    request.onerror = () => reject(request.error);
+  }));
+  const copy = async (name: string, result: string) => {
+    await choice(name).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '复制', exact: true }).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(choice(result)).toHaveAttribute('aria-pressed', 'true');
+  };
+
+  // Copy a different skin entirely by keyboard, including its model and alpha.
+  await choice('蓝色皮肤').press('Shift+F10');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: '复制', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(choice('蓝色皮肤-1')).toHaveAttribute('aria-pressed', 'true');
+  await waitForSaved(page);
+  const first = await readSkins();
+  const source = first.find(project => project.name === '蓝色皮肤')!;
+  const duplicate = first.find(project => project.name === '蓝色皮肤-1')!;
+  expect(duplicate.id).not.toBe(source.id);
+  expect(duplicate).toMatchObject({ model: 'slim', outerLayerMode: 'head-only', pixels: source.pixels });
+  await copy('蓝色皮肤', '蓝色皮肤-2');
+  await waitForSaved(page);
+
+  // Hold the debounced save so copying must capture the live document.
+  await page.evaluate(() => {
+    const schedule = window.setTimeout.bind(window);
+    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+      schedule(handler, delay === 600 ? 60_000 : delay, ...args)) as typeof window.setTimeout;
+  });
+  await library.click();
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await color(page, '#FF0066');
+  await click2D(page, 11, 11);
+  await page.getByLabel('作品名称', { exact: true }).fill('新修改');
+  await page.getByLabel('作品名称', { exact: true }).press('Enter');
+  await library.click();
+  await copy('新修改', '新修改-1');
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([255, 0, 102, 255]);
+  await library.click();
+  await color(page, '#00FF00');
+  await click2D(page, 11, 11);
+  await library.click();
+  await choice('蓝色皮肤').click();
+  await expect.poll(async () => (await readSkins()).find(project => project.name === '新修改-1')?.pixels.slice((11 * 64 + 11) * 4, (11 * 64 + 11) * 4 + 4))
+    .toEqual([0, 255, 0, 255]);
+
+  await page.reload();
+  await waitForSaved(page);
+  await library.click();
+  await expect(choice('蓝色皮肤')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^选择皮肤：/ })).toHaveCount(6);
+  const restored = await readSkins();
+  expect(new Set(restored.map(project => project.id)).size).toBe(6);
+  expect(restored.find(project => project.name === '蓝色皮肤')).toMatchObject({ id: source.id, pixels: source.pixels });
+  expect(restored.find(project => project.name === '蓝色皮肤-1')).toMatchObject({ id: duplicate.id, pixels: source.pixels });
+  expect(restored.find(project => project.name === '新修改')?.pixels.slice((11 * 64 + 11) * 4, (11 * 64 + 11) * 4 + 4))
+    .toEqual([255, 0, 102, 255]);
+  expect(restored.find(project => project.name === '新修改-1')?.pixels.slice((11 * 64 + 11) * 4, (11 * 64 + 11) * 4 + 4))
+    .toEqual([0, 255, 0, 255]);
+
+  // Keep the suffix within the editor's name limit, including on input blur.
+  const longName = '长'.repeat(48);
+  const longCopyName = `${'长'.repeat(46)}-1`;
+  const nameInput = page.getByLabel('作品名称', { exact: true });
+  await nameInput.fill(longName);
+  await nameInput.press('Enter');
+  await copy(longName, longCopyName);
+  await nameInput.focus();
+  await nameInput.press('Tab');
+  await expect(nameInput).toHaveValue(longCopyName);
+  await copy(longName, `${'长'.repeat(46)}-2`);
+  await waitForSaved(page);
 });
 
 test('skin deletion handles cancellation, failed storage, current and last entries without revival', async ({ page }) => {
@@ -801,7 +1012,7 @@ test('single-layer skins only expose the head outer layer for editing', async ({
   await expect(page.getByRole('textbox', { name: '作品名称', exact: true })).toHaveValue('全白');
   await page.getByRole('button', { name: '收起皮肤列表', exact: true }).click();
   await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
-  await page.getByRole('button', { name: '外层 帽子、外套与细节', exact: true }).click();
+  await page.getByRole('button', { name: '外层', exact: true }).click();
   await color(page, '#1234FF');
   await click2D(page, 19, 35);
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
@@ -900,3 +1111,236 @@ test('without crypto.randomUUID, startup, legacy recovery and imports still work
   await expect(page.getByLabel('作品名称', { exact: true })).toHaveValue('HTTP 旧作品');
   expect(errors).toEqual([]);
 });
+
+test('pencil menu selects square brushes and previews straight lines without saving draft endpoints', async ({ page }) => {
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await page.getByRole('button', { name: '铅笔 (B)', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: '铅笔工具切换' });
+  await expect(menu.getByRole('button', { name: '铅笔', exact: true })).toBeFocused();
+  await menu.getByRole('button', { name: '笔刷', exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole('button', { name: '笔刷 (Shift + B)' })).toBeFocused();
+  await color(page, '#FF0066');
+  const size = page.getByRole('slider', { name: '笔刷大小', exact: true });
+  await size.fill('3');
+  const original = await storedPixel(page, 10, 10);
+  await click2D(page, 11, 11);
+  await waitForSaved(page);
+  for (const [x, y] of [[10, 10], [12, 10], [10, 12], [12, 12]]) {
+    expect(await storedPixel(page, x, y)).toEqual([255, 0, 102, 255]);
+  }
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect.poll(() => storedPixel(page, 10, 10)).toEqual(original);
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+
+  await page.getByRole('button', { name: '笔刷 (Shift + B)' }).click();
+  await menu.getByRole('button', { name: '直线', exact: true }).click();
+  const width = page.getByRole('slider', { name: '直线宽度', exact: true });
+  await expect(width).toHaveValue('3');
+  await width.fill('1');
+  const canvas = page.getByTestId('canvas-2d');
+  const bounds = (await canvas.boundingBox())!;
+  const point = (x: number, y: number) => ({ x: bounds.x + (x + .5) / 64 * bounds.width, y: bounds.y + (y + .5) / 64 * bounds.height });
+  const start = point(9, 9), discarded = point(14, 9), end = point(9, 14);
+  const before = await storedPixel(page, 12, 9);
+  const shownPixel = (x: number, y: number) => canvas.evaluate((element: HTMLCanvasElement, p) => {
+    const scale = element.width / 64;
+    return Array.from(element.getContext('2d')!.getImageData(Math.floor((p.x + .5) * scale), Math.floor((p.y + .5) * scale), 1, 1).data);
+  }, { x, y });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(discarded.x, discarded.y);
+  await expect.poll(() => shownPixel(12, 9)).toEqual([255, 0, 102, 255]);
+  expect(await storedPixel(page, 12, 9)).toEqual(before);
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  await page.mouse.move(end.x, end.y);
+  await expect.poll(() => shownPixel(12, 9)).toEqual(before);
+  await page.mouse.up();
+  await expect.poll(() => storedPixel(page, 9, 12)).toEqual([255, 0, 102, 255]);
+  expect(await storedPixel(page, 12, 9)).toEqual(before);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(discarded.x, discarded.y);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  await canvas.focus();
+  await canvas.press('Space');
+  await canvas.press('ArrowDown');
+  await canvas.press('ArrowDown');
+  await canvas.press('Enter');
+  await expect.poll(() => storedPixel(page, 14, 10)).toEqual([255, 0, 102, 255]);
+  await page.reload();
+  await waitForSaved(page);
+  expect(await storedPixel(page, 14, 10)).toEqual([255, 0, 102, 255]);
+});
+
+test('3D brush footprints and wide lines sync with 2D, history and PNG export', async ({ page }) => {
+  await color(page, '#1234FF');
+  await page.keyboard.press('Shift+B');
+  await expect(page.getByRole('slider', { name: '笔刷大小', exact: true })).toHaveValue('3');
+  const center = await frontHeadPixel(page, 3, 3);
+  await page.mouse.click(center.x, center.y);
+  await expect.poll(() => storedPixel(page, 10, 10)).toEqual([18, 52, 255, 255]);
+  expect(await storedPixel(page, 12, 12)).toEqual([18, 52, 255, 255]);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await page.getByRole('button', { name: '外层', exact: true }).click();
+  await page.keyboard.press('l');
+  await expect(page.getByRole('slider', { name: '直线宽度', exact: true })).toHaveValue('3');
+  const start = await frontHeadPixel(page, 1, 1, true), end = await frontHeadPixel(page, 6, 6, true);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y);
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  await page.mouse.up();
+  await expect.poll(() => storedPixel(page, 43, 12)).toEqual([18, 52, 255, 255]);
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await expect.poll(() => storedPixel(page, 43, 12)).toEqual([18, 52, 255, 255]);
+  await page.keyboard.press('b');
+  await expect(page.getByRole('button', { name: '铅笔 (B)', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出当前皮肤', exact: true }).click();
+  const download = await downloadPromise;
+  const bytes = Array.from(await readFile((await download.path())!));
+  const exported = await page.evaluate(async png => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width; canvas.height = image.height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(image, 0, 0);
+    return { width: image.width, height: image.height, pixel: Array.from(ctx.getImageData(43, 12, 1, 1).data) };
+  }, bytes);
+  expect(exported).toEqual({ width: 64, height: 64, pixel: [18, 52, 255, 255] });
+});
+
+test('2D hover previews tool results without saving and refreshes when shortcuts change the tool', async ({ page }) => {
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await color(page, '#FF0080');
+  const canvas = page.getByTestId('canvas-2d');
+  const shown = (x = 11, y = 11) => canvas.evaluate((element: HTMLCanvasElement, point) => {
+    const scale = element.width / 64;
+    return Array.from(element.getContext('2d')!.getImageData(Math.floor((point.x + .5) * scale), Math.floor((point.y + .5) * scale), 1, 1).data);
+  }, { x, y });
+  const move = async (x: number, y: number) => {
+    const bounds = (await canvas.boundingBox())!;
+    await page.mouse.move(bounds.x + (x + .5) / 64 * bounds.width, bounds.y + (y + .5) / 64 * bounds.height);
+  };
+  const original = await storedPixel(page, 11, 11);
+  const neighbor = await storedPixel(page, 10, 10);
+  await move(11, 11);
+  await expect.poll(() => shown()).toEqual([255, 0, 128, 255]);
+  await expect(page.locator('.save-state')).toHaveText('已保存到本地');
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  for (const [key, expected] of [
+    ['e', [0, 0, 0, 0]],
+    ['s', original.map((value, index) => index === 3 ? value : Math.round(value * .8))],
+    ['d', original.map((value, index) => index === 3 ? value : Math.round(value + (255 - value) * .2))],
+    ['b', [255, 0, 128, 255]],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect.poll(() => shown()).toEqual(expected);
+    expect(await storedPixel(page, 11, 11)).toEqual(original);
+    await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  }
+  const downloadPromise = page.waitForEvent('download');
+  await page.keyboard.press('Control+s');
+  const bytes = Array.from(await readFile((await (await downloadPromise).path())!));
+  const exported = await page.evaluate(async bytes => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    return Array.from(context.getImageData(11, 11, 1, 1).data);
+  }, bytes);
+  expect(exported).toEqual(original);
+  await page.keyboard.press('Shift+B');
+  await expect.poll(() => shown(10, 10)).toEqual([255, 0, 128, 255]);
+  await move(15, 15);
+  await expect.poll(() => shown(10, 10)).toEqual(neighbor);
+  await expect.poll(() => shown()).toEqual(original);
+  await page.mouse.move(0, 0);
+  await expect.poll(() => shown(15, 15)).toEqual(await storedPixel(page, 15, 15));
+
+  await page.keyboard.press('s');
+  await move(11, 11);
+  const shaded = original.map((value, index) => index === 3 ? value : Math.round(value * .8));
+  await expect.poll(() => shown()).toEqual(shaded);
+  await page.mouse.down();
+  const bounds = (await canvas.boundingBox())!;
+  await page.mouse.move(bounds.x + 11.6 / 64 * bounds.width, bounds.y + 11.5 / 64 * bounds.height);
+  await page.mouse.up();
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual(shaded);
+  await expect.poll(() => shown()).toEqual(shaded);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect.poll(() => shown()).toEqual(original);
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual(original);
+  await page.reload();
+  await waitForSaved(page);
+  expect(await storedPixel(page, 11, 11)).toEqual(original);
+});
+
+for (const mode of ['2d', '3d'] as const) {
+  test(`${mode}: eraser inspector retains its own size and previews the exact erased area`, async ({ page }) => {
+    await color(page, '#123456');
+    const opacity = page.getByRole('spinbutton', { name: '颜色不透明度百分比', exact: true });
+    await opacity.fill('50');
+    await opacity.press('Enter');
+    await page.keyboard.press('Shift+B');
+    await page.getByRole('slider', { name: '笔刷大小', exact: true }).fill('5');
+    await page.getByRole('button', { name: '橡皮 (E)', exact: true }).click();
+    const size = page.getByRole('slider', { name: '橡皮大小', exact: true });
+    await expect(page.locator('.color-section').getByRole('heading', { name: '橡皮', exact: true })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '十六进制颜色' })).toHaveCount(0);
+    await expect(size).toHaveValue('1');
+    await size.press('End');
+    await expect(size).toHaveValue('16');
+    await size.press('Home');
+    await expect(size).toHaveValue('1');
+    await size.fill('3');
+    await expect(size).toHaveAttribute('aria-valuetext', '3 像素');
+    await page.getByRole('button', { name: mode === '2d' ? '2D 纹理' : '3D 模型', exact: true }).click();
+    const texture = page.getByTestId('canvas-2d');
+    const shown = (x: number, y: number) => texture.evaluate((element: HTMLCanvasElement, point) => {
+      const scale = element.width / 64;
+      return Array.from(element.getContext('2d')!.getImageData(Math.floor((point.x + .5) * scale), Math.floor((point.y + .5) * scale), 1, 1).data);
+    }, { x, y });
+    const original = await storedPixel(page, 10, 10);
+    const outside = await storedPixel(page, 13, 11);
+    let point: { x: number; y: number };
+    if (mode === '3d') point = await frontHeadPixel(page, 3, 3);
+    else {
+      const bounds = (await texture.boundingBox())!;
+      point = { x: bounds.x + 11.5 / 64 * bounds.width, y: bounds.y + 11.5 / 64 * bounds.height };
+    }
+    await page.mouse.move(point.x, point.y);
+    for (const [x, y] of [[10, 10], [12, 10], [10, 12], [12, 12]]) {
+      await expect.poll(() => shown(x, y)).toEqual([0, 0, 0, 0]);
+    }
+    expect(await storedPixel(page, 10, 10)).toEqual(original);
+    expect(await shown(13, 11)).toEqual(outside);
+    await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(() => storedPixel(page, 10, 10)).toEqual([0, 0, 0, 0]);
+    expect(await storedPixel(page, 12, 12)).toEqual([0, 0, 0, 0]);
+    expect(await storedPixel(page, 13, 11)).toEqual(outside);
+    await page.getByRole('button', { name: '撤销', exact: true }).click();
+    await expect.poll(() => storedPixel(page, 10, 10)).toEqual(original);
+    await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: '笔刷 (Shift + B)', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('slider', { name: '笔刷大小', exact: true })).toHaveValue('5');
+    await expect(page.getByRole('textbox', { name: '十六进制颜色' })).toHaveValue('#123456');
+    await expect(opacity).toHaveValue('50');
+    await page.keyboard.press('e');
+    await expect(size).toHaveValue('3');
+    await page.locator('.color-section').screenshot({ path: `artifacts/eraser-size-${mode}.png` });
+  });
+}

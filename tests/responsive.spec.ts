@@ -94,17 +94,18 @@ test('small screens preserve controls and do not overflow horizontally', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test('skin palette and shading inspector remain reachable at mobile and desktop widths', async ({ page }) => {
+test('skin and hair palettes and shading inspector remain reachable at mobile and desktop widths', async ({ page }) => {
   await page.evaluate(() => document.fonts.ready);
   const inspector = page.getByLabel('颜色与模型设置', { exact: true });
   for (const width of [375, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: width === 375 ? 844 : 1080 });
-    for (const label of ['肤色', '阴影', '高光']) {
-      const trigger = page.getByRole('button', { name: label, exact: true });
+    for (const label of ['肤色', '发色', '阴影', '高光']) {
+      const name = label === '阴影' ? '阴影 (S)' : label === '高光' ? '高光 (D)' : label;
+      const trigger = page.getByRole('button', { name, exact: true });
       await trigger.scrollIntoViewIfNeeded();
       await expect(trigger).toBeInViewport();
       await trigger.tap();
-      if (label === '肤色') {
+      if (label === '肤色' || label === '发色') {
         const popup = page.getByRole('dialog', { name: label, exact: true });
         await expect(popup).toBeVisible();
         const bounds = (await popup.boundingBox())!;
@@ -112,9 +113,10 @@ test('skin palette and shading inspector remain reachable at mobile and desktop 
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
         expect(bounds.y).toBeGreaterThanOrEqual(0);
         expect(bounds.y + bounds.height).toBeLessThanOrEqual(width === 375 ? 844 : 1080);
-        if (width === 1440) await page.screenshot({ path: 'artifacts/tone-tools-desktop.png', fullPage: true });
-        await popup.getByRole('button', { name: '肤色 乌木 #4B2F25', exact: true }).tap();
-        await expect(page.getByRole('textbox', { name: '十六进制颜色' })).toHaveValue('#4B2F25');
+        if (width === 1440 && label === '肤色') await page.screenshot({ path: 'artifacts/tone-tools-desktop.png', fullPage: true });
+        if (label === '发色' && (width === 375 || width === 1440)) await page.screenshot({ path: `artifacts/hair-palette-${width === 375 ? 'mobile' : 'desktop'}.png`, fullPage: true });
+        await popup.getByRole('button', { name: label === '肤色' ? '肤色 乌木 #4B2F25' : '发色 墨黑 #211C1A', exact: true }).tap();
+        await expect(page.getByRole('textbox', { name: '十六进制颜色' })).toHaveValue(label === '肤色' ? '#4B2F25' : '#211C1A');
         await expect(popup).toBeHidden();
       } else {
         await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -330,4 +332,41 @@ test('3D canvas redraws before resized buffers can appear blank during panel tra
   expect(audit.unchangedSizeResets).toBe(0);
   await expect(page.getByRole('button', { name: '皮肤列表', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByTestId('canvas-3d')).toBeVisible();
+});
+
+test('pencil variants and brush size remain accessible at narrow widths', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('已保存到本地', { exact: true })).toBeVisible();
+  for (const width of [375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 1080 });
+    await page.keyboard.press('b');
+    const trigger = page.getByRole('button', { name: '铅笔 (B)', exact: true });
+    await trigger.click();
+    const menu = page.getByRole('dialog', { name: '铅笔工具切换' });
+    const bounds = (await menu.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    await expect(menu.getByRole('button', { name: '铅笔', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await menu.getByRole('button', { name: '笔刷', exact: true }).click();
+    const size = page.getByRole('slider', { name: '笔刷大小', exact: true });
+    await size.focus();
+    await size.press('End');
+    await expect(size).toHaveValue('16');
+    await size.press('Home');
+    await expect(size).toHaveValue('1');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByRole('button', { name: '笔刷 (Shift + B)', exact: true }).click();
+    await expect(menu).toBeVisible();
+    await page.screenshot({ path: `artifacts/brush-menu-${width}.png`, fullPage: true });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('l');
+    await expect(page.getByRole('slider', { name: '直线宽度', exact: true })).toHaveValue('1');
+    await page.getByRole('button', { name: '直线 (L)', exact: true }).click();
+    await page.getByRole('button', { name: '填充 (G)', exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole('button', { name: '填充 (G)', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
 });

@@ -5,6 +5,7 @@ import { allFaces, faceAt, SIZE } from './skin';
 import type { Layer, Model, OuterLayerMode, Part, PixelHit, Tool } from './skin';
 import { clampZoom, fitTextureZoom, pinchView, screenToTexture, wheelZoomFactor } from './view2d';
 import type { Pinch2D, Point2D, View2D } from './view2d';
+import { brushBounds, toolSize } from './brush';
 
 export interface Editor2DHandle {
   reset: () => void;
@@ -18,6 +19,7 @@ interface Props {
   tool: Tool;
   color: string;
   shadingOpacity: number;
+  brushSize: number;
   layer: Layer;
   visibleParts: Record<Part, boolean>;
   showLayers: Record<Layer, boolean>;
@@ -45,16 +47,25 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
   const multiTouch = useRef(false);
   const pinch = useRef<Pinch2D | null>(null);
   const hover = useRef<PixelHit | null>(null);
+  const hoverPoint = useRef<Point2D | null>(null);
   const keyboardPixel = useRef({ x: 8, y: 8 });
+  const keyboardLine = useRef(false);
   const drawRef = useRef<() => void>(() => {});
   const clearHover = useCallback(() => {
     hover.current = null;
+    skin.clearHoverPreview('2d');
     latest.current.onHover(null);
     drawRef.current();
-  }, []);
+  }, [skin]);
+  const previewHover = useCallback((hit: PixelHit | null) => {
+    const current = latest.current;
+    const idle = current.active && current.interaction === 'draw' && drawing.current === null && !pendingTouch.current && !gesture.current && !multiTouch.current && !keyboardLine.current;
+    skin.previewHover('2d', idle ? hit : null, current.tool, current.color, current.shadingOpacity, current.brushSize);
+  }, [skin]);
   const finishPaint = useCallback(() => {
     drawing.current = null;
     pendingTouch.current = null;
+    keyboardLine.current = false;
     skin.endStroke();
   }, [skin]);
   const cancelInteraction = useCallback(() => {
@@ -115,7 +126,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
       frame = 0;
       context.clearRect(0, 0, element.width, element.height);
       context.imageSmoothingEnabled = false;
-      context.drawImage(skin.getCanvas(), 0, 0, element.width, element.height);
+      context.drawImage(skin.getDisplayCanvas(), 0, 0, element.width, element.height);
       for (const face of allFaces(model, outerLayerMode)) {
         const hidden = !visibleParts[face.part] || !showLayers[face.layer];
         if (hidden) {
@@ -141,12 +152,13 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
       }
       const hit = hover.current;
       if (hit) {
+        const bounds = brushBounds(hit, toolSize(latest.current.tool, latest.current.brushSize));
         context.strokeStyle = '#ffffff';
         context.lineWidth = 2;
-        context.strokeRect(hit.x * scale + 1, hit.y * scale + 1, scale - 2, scale - 2);
+        context.strokeRect(bounds.x * scale + 1, bounds.y * scale + 1, bounds.width * scale - 2, bounds.height * scale - 2);
         context.strokeStyle = '#36454f';
         context.lineWidth = 1;
-        context.strokeRect(hit.x * scale + 0.5, hit.y * scale + 0.5, scale - 1, scale - 1);
+        context.strokeRect(bounds.x * scale + 0.5, bounds.y * scale + 0.5, bounds.width * scale - 1, bounds.height * scale - 1);
       }
     };
     const scheduleDraw = () => { if (!frame) frame = requestAnimationFrame(draw); };
@@ -156,33 +168,42 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
     return () => { unsubscribe(); cancelAnimationFrame(frame); };
   }, [skin, model, outerLayerMode, layer, visibleParts, showLayers, grid, view.zoom]);
   useEffect(() => {
-    cancelInteraction();
-  }, [active, interaction, props.tool, props.color, props.shadingOpacity, layer, model, outerLayerMode, visibleParts, showLayers, cancelInteraction]);
-  useEffect(() => {
-    window.addEventListener('blur', cancelInteraction);
-    return () => { window.removeEventListener('blur', cancelInteraction); cancelInteraction(); };
+    const blur = () => { hoverPoint.current = null; cancelInteraction(); };
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && latest.current.active) blur();
+    };
+    window.addEventListener('keydown', escape);
+    window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', escape); window.removeEventListener('blur', blur); cancelInteraction(); };
   }, [cancelInteraction]);
-  const pick = (x: number, y: number): PixelHit | null => {
-    const face = showLayers[layer] ? faceAt(x, y, model, layer, visibleParts, outerLayerMode) : null;
+  const pick = useCallback((x: number, y: number): PixelHit | null => {
+    const current = latest.current;
+    const face = current.showLayers[current.layer] ? faceAt(x, y, current.model, current.layer, current.visibleParts, current.outerLayerMode) : null;
     return face ? { x, y, face } : null;
-  };
-  const center = (): Point2D => {
+  }, []);
+  const center = useCallback((): Point2D => {
     const bounds = container.current!.getBoundingClientRect();
     return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
-  };
-  const locate = (point: Point2D) => {
+  }, []);
+  const locate = useCallback((point: Point2D) => {
     const bounds = container.current!.getBoundingClientRect();
     const inside = point.x >= bounds.left && point.x < bounds.right && point.y >= bounds.top && point.y < bounds.bottom;
     const pixel = inside ? screenToTexture(point, center(), viewRef.current) : null;
     const hit = pixel ? pick(pixel.x, pixel.y) : null;
     hover.current = hit;
+    previewHover(hit);
     if (hit) keyboardPixel.current = { x: hit.x, y: hit.y };
-    props.onHover(hit);
+    latest.current.onHover(hit);
     drawRef.current();
     return hit;
-  };
+  }, [center, pick, previewHover]);
+  useEffect(() => {
+    cancelInteraction();
+    if (!active || interaction !== 'draw') hoverPoint.current = null;
+    if (hoverPoint.current) locate(hoverPoint.current);
+  }, [active, interaction, props.tool, props.color, props.shadingOpacity, props.brushSize, layer, model, outerLayerMode, visibleParts, showLayers, cancelInteraction, locate]);
   const paint = (hit: PixelHit | null) => {
-    const picked = skin.paint(hit, props.tool, props.color, props.shadingOpacity);
+    const picked = skin.paint(hit, props.tool, props.color, props.shadingOpacity, props.brushSize);
     if (picked) props.onPick(picked);
   };
   const pair = () => {
@@ -192,6 +213,9 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
   const onDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!active || event.button > 2) return;
     event.preventDefault();
+    skin.clearHoverPreview('2d');
+    if (event.pointerType === 'touch' || event.button !== 0) hoverPoint.current = null;
+    if (keyboardLine.current) finishPaint();
     const point = { x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, point);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -223,6 +247,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
   const onMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!active) return;
     const point = { x: event.clientX, y: event.clientY };
+    hoverPoint.current = event.pointerType === 'touch' ? null : point;
     const previous = pointers.current.get(event.pointerId);
     if (previous) pointers.current.set(event.pointerId, point);
     if (multiTouch.current) {
@@ -251,12 +276,17 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
       if (props.tool === 'fill' || props.tool === 'picker') { finishPaint(); return; }
     }
     const hit = locate(point);
+    if (event.pointerType === 'touch') skin.clearHoverPreview('2d');
     if (drawing.current === event.pointerId) paint(hit);
   };
   const finishPointer = (event: PointerEvent<HTMLDivElement>, commitTap = false) => {
     if (!pointers.current.has(event.pointerId)) return;
     if (commitTap && active && !multiTouch.current && pendingTouch.current?.id === event.pointerId) paint(locate(pendingTouch.current.point));
+    if (commitTap && active && !multiTouch.current && drawing.current === event.pointerId) paint(locate({ x: event.clientX, y: event.clientY }));
+    if (commitTap && props.tool === 'line') skin.commitLine();
     finishPaint();
+    skin.clearHoverPreview('2d');
+    if (!commitTap || event.pointerType === 'touch') clearHover();
     gesture.current = null;
     pinch.current = null;
     pointers.current.delete(event.pointerId);
@@ -282,23 +312,31 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
         y: Math.max(0, Math.min(63, keyboardPixel.current.y + dy)),
       };
       hover.current = pick(keyboardPixel.current.x, keyboardPixel.current.y);
+      previewHover(hover.current);
+      if (keyboardLine.current) paint(hover.current);
       props.onHover(hover.current);
       drawRef.current();
     } else if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault();
-      paint(pick(keyboardPixel.current.x, keyboardPixel.current.y));
-      skin.endStroke();
+      if (event.repeat) return;
+      const hit = pick(keyboardPixel.current.x, keyboardPixel.current.y);
+      paint(hit);
+      if (props.tool === 'line' && !keyboardLine.current) keyboardLine.current = !!hit;
+      else {
+        if (props.tool === 'line') skin.commitLine();
+        finishPaint();
+      }
     }
   };
   return <div ref={container} className={`viewer-2d ${interaction === 'pan' ? 'is-panning' : ''}`}
     onPointerDown={onDown} onPointerMove={onMove} onPointerUp={event => finishPointer(event, true)}
     onPointerCancel={event => finishPointer(event)} onLostPointerCapture={event => finishPointer(event)}
-    onPointerLeave={() => { clearHover(); skin.breakLine(); }} onContextMenu={event => event.preventDefault()}>
+    onPointerLeave={() => { hoverPoint.current = null; clearHover(); skin.breakLine(); }} onContextMenu={event => event.preventDefault()}>
     <div className="texture-sheet" style={{ width: SIZE * view.zoom, height: SIZE * view.zoom, transform: `translate(-50%, -50%) translate(${view.offset.x}px, ${view.offset.y}px)` }}>
       <div className="texture-ruler"><span>0</span><span>16</span><span>32</span><span>48</span><span>64 px</span></div>
       <canvas ref={canvas} data-testid="canvas-2d" tabIndex={0}
-        aria-label={interaction === 'pan' ? '2D 皮肤画布，方向键平移' : '2D 皮肤画布，方向键移动，空格绘制'} className="texture-canvas"
-        style={{ width: SIZE * view.zoom, height: SIZE * view.zoom }} onKeyDown={onKeyDown} />
+        aria-label={interaction === 'pan' ? '2D 皮肤画布，方向键平移' : props.tool === 'line' ? '2D 皮肤画布，空格确定起点和终点，方向键移动，Esc 取消' : '2D 皮肤画布，方向键移动，空格绘制'} className="texture-canvas"
+        style={{ width: SIZE * view.zoom, height: SIZE * view.zoom }} onKeyDown={onKeyDown} onBlur={() => { if (keyboardLine.current) finishPaint(); }} />
     </div>
   </div>;
 });

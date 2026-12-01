@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
-import type { Tool } from '../editor/skin';
+import type { PaletteTool } from '../editor/skin';
 import { ToolIcon } from './ToolIcon';
 
 const SKIN_TONES = [
@@ -19,32 +19,50 @@ const SKIN_TONES = [
   { name: '乌木', hex: '#4B2F25' },
 ] as const;
 
+const HAIR_TONES = [
+  { name: '铂金', hex: '#EEE8DF' },
+  { name: '银灰', hex: '#B7B7B7' },
+  { name: '浅金', hex: '#E2BF74' },
+  { name: '蜜金', hex: '#C69449' },
+  { name: '姜橙', hex: '#B86835' },
+  { name: '铜红', hex: '#9E4B30' },
+  { name: '栗棕', hex: '#75452F' },
+  { name: '自然棕', hex: '#5C3A2A' },
+  { name: '灰棕', hex: '#655951' },
+  { name: '深棕', hex: '#3B2924' },
+  { name: '炭灰', hex: '#353238' },
+  { name: '墨黑', hex: '#211C1A' },
+] as const;
+
+const PALETTES = {
+  skin: { label: '肤色', tones: SKIN_TONES, lightToneCount: 7 },
+  hair: { label: '发色', tones: HAIR_TONES, lightToneCount: 4 },
+};
+
 const TONE_TOOLS = [
   { id: 'skin', label: '肤色' },
-  { id: 'shadow', label: '阴影' },
-  { id: 'highlight', label: '高光' },
+  { id: 'hair', label: '发色' },
 ] as const;
 
 interface Props {
-  paletteOpen: boolean;
-  onPaletteOpenChange: (open: boolean) => void;
-  tool: Tool;
-  drawing: boolean;
-  color: string;
-  onToolChange: (tool: Tool) => void;
-  onSkinTone: (color: string) => void;
+  openPalette: PaletteTool | null;
+  onPaletteOpenChange: (palette: PaletteTool | null) => void;
+  colors: Record<PaletteTool, string>;
+  onTone: (tool: PaletteTool, color: string) => void;
 }
 
-export function ToneTools({ paletteOpen, onPaletteOpenChange, tool, drawing, color, onToolChange, onSkinTone }: Props) {
-  const skinButton = useRef<HTMLButtonElement>(null);
+export function ToneTools({ openPalette, onPaletteOpenChange, colors, onTone }: Props) {
+  const paletteButtons = useRef<Partial<Record<PaletteTool, HTMLButtonElement | null>>>({});
   const popup = useRef<HTMLDivElement>(null);
   const popupId = useId();
   const labelId = useId();
+  const palette = openPalette ? PALETTES[openPalette] : null;
+  const selectedColor = openPalette ? colors[openPalette].slice(0, 7).toUpperCase() : null;
 
   useLayoutEffect(() => {
-    if (!paletteOpen) return;
+    if (!openPalette) return;
     const element = popup.current!;
-    const trigger = skinButton.current!;
+    const trigger = paletteButtons.current[openPalette]!;
     const position = () => {
       const anchor = trigger.getBoundingClientRect();
       const bounds = element.getBoundingClientRect();
@@ -63,19 +81,20 @@ export function ToneTools({ paletteOpen, onPaletteOpenChange, tool, drawing, col
       window.removeEventListener('resize', position);
       window.removeEventListener('scroll', position, true);
     };
-  }, [paletteOpen]);
+  }, [openPalette]);
 
   useEffect(() => {
-    if (!paletteOpen) return;
+    if (!openPalette) return;
+    const trigger = paletteButtons.current[openPalette]!;
     const dismissOutside = (event: Event) => {
       const path = event.composedPath();
-      if (!path.includes(popup.current!) && !path.includes(skinButton.current!)) onPaletteOpenChange(false);
+      if (!path.includes(popup.current!) && !path.includes(trigger)) onPaletteOpenChange(null);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      onPaletteOpenChange(false);
-      skinButton.current?.focus({ preventScroll: true });
+      onPaletteOpenChange(null);
+      trigger.focus({ preventScroll: true });
     };
     document.addEventListener('pointerdown', dismissOutside, true);
     document.addEventListener('focusin', dismissOutside);
@@ -85,47 +104,43 @@ export function ToneTools({ paletteOpen, onPaletteOpenChange, tool, drawing, col
       document.removeEventListener('focusin', dismissOutside);
       document.removeEventListener('keydown', escape);
     };
-  }, [paletteOpen, onPaletteOpenChange]);
+  }, [openPalette, onPaletteOpenChange]);
 
   const close = () => {
-    skinButton.current?.focus({ preventScroll: true });
-    onPaletteOpenChange(false);
+    if (openPalette) paletteButtons.current[openPalette]?.focus({ preventScroll: true });
+    onPaletteOpenChange(null);
   };
 
   return <>
     {TONE_TOOLS.map(({ id, label }) => <button
-      key={id}
-      ref={id === 'skin' ? skinButton : undefined}
-      type="button"
-      className={`tool-button ${id !== 'skin' && tool === id && drawing ? 'selected' : ''}`}
-      aria-label={label}
-      aria-pressed={id === 'skin' ? undefined : tool === id && drawing}
-      aria-haspopup={id === 'skin' ? 'dialog' : undefined}
-      aria-expanded={id === 'skin' ? paletteOpen : undefined}
-      aria-controls={id === 'skin' && paletteOpen ? popupId : undefined}
-      title={id === 'skin' ? `${label} · ${color}` : label}
-      onClick={() => {
-        if (id === 'skin') onPaletteOpenChange(!paletteOpen);
-        else onToolChange(id);
-      }}
-    ><ToolIcon name={id} color={id === 'skin' ? color : undefined} /><span>{label}</span></button>)}
-    {paletteOpen && createPortal(<div ref={popup} id={popupId} className="tone-popover" role="dialog" aria-labelledby={labelId}>
+        key={id}
+        ref={element => { paletteButtons.current[id] = element; }}
+        type="button"
+        className="tool-button"
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={openPalette === id}
+        aria-controls={openPalette === id ? popupId : undefined}
+        title={`${label} · ${colors[id]}`}
+        onClick={() => onPaletteOpenChange(openPalette === id ? null : id)}
+      ><ToolIcon name={id} color={colors[id]} /><span>{label}</span></button>)}
+    {openPalette && palette && createPortal(<div ref={popup} id={popupId} className="tone-popover" role="dialog" aria-labelledby={labelId}>
       <div className="tone-popover-heading">
-        <h2 id={labelId}>肤色</h2>
-        <span>12 种预设</span>
-        <button className="icon-button" type="button" aria-label="关闭肤色面板" onClick={close}><X size={16} aria-hidden="true" /></button>
+        <h2 id={labelId}>{palette.label}</h2>
+        <span>{palette.tones.length} 种预设</span>
+        <button className="icon-button" type="button" aria-label={`关闭${palette.label}面板`} onClick={close}><X size={16} aria-hidden="true" /></button>
       </div>
-      <p className="tone-description">选择肤色，使用肤色画笔绘制。</p>
-      <div className="skin-tone-grid" role="group" aria-label="肤色预设">
-        {SKIN_TONES.map(({ name, hex }, index) => <button
+      <p className="tone-description">选择{palette.label}，使用{palette.label}画笔绘制。</p>
+      <div className="skin-tone-grid" role="group" aria-label={`${palette.label}预设`}>
+        {palette.tones.map(({ name, hex }, index) => <button
           key={hex}
           type="button"
           className="skin-tone"
-          aria-label={`肤色 ${name} ${hex}`}
-          aria-pressed={color.slice(0, 7).toUpperCase() === hex}
+          aria-label={`${palette.label} ${name} ${hex}`}
+          aria-pressed={selectedColor === hex}
           title={`${name} · ${hex}`}
-          onClick={() => { onSkinTone(hex); close(); }}
-        ><span className="skin-tone-swatch" style={{ backgroundColor: hex, color: index < 7 ? '#252525' : '#FFFFFF' }}>{color.slice(0, 7).toUpperCase() === hex && <Check size={17} aria-hidden="true" />}</span><span>{name}</span></button>)}
+          onClick={() => { onTone(openPalette, hex); close(); }}
+        ><span className="skin-tone-swatch" style={{ backgroundColor: hex, color: index < palette.lightToneCount ? '#252525' : '#FFFFFF' }}>{selectedColor === hex && <Check size={17} aria-hidden="true" />}</span><span>{name}</span></button>)}
       </div>
     </div>, document.body)}
   </>;

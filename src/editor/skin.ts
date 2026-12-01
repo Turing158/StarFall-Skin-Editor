@@ -4,8 +4,10 @@ export type Model = 'classic' | 'slim';
 export type OuterLayerMode = 'full' | 'head-only';
 export type FaceName = 'right' | 'left' | 'top' | 'bottom' | 'front' | 'back';
 export type ShadingTool = 'shadow' | 'highlight';
-export type ColorTool = 'pencil' | 'fill' | 'skin';
-export type Tool = ColorTool | 'eraser' | 'picker' | ShadingTool;
+export type PaletteTool = 'skin' | 'hair';
+export type ColorTool = 'pencil' | 'fill' | PaletteTool;
+export type PencilTool = 'pencil' | 'brush' | 'line';
+export type Tool = ColorTool | PencilTool | 'eraser' | 'picker' | ShadingTool;
 export type Mode = '2d' | '3d';
 export type Rgba = [number, number, number, number];
 export interface Face {

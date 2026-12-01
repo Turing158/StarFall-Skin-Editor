@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownToLine, Pencil, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, Copy, Pencil, Trash2 } from 'lucide-react';
 
 interface Props {
   name: string;
@@ -8,11 +8,12 @@ interface Props {
   y: number;
   onClose: (restoreFocus?: boolean) => void;
   onEdit: () => void;
+  onCopy: () => void;
   onExport: () => void;
   onDelete: () => void;
 }
 
-export function SkinContextMenu({ name, x, y, onClose, onEdit, onExport, onDelete }: Props) {
+export function SkinContextMenu({ name, x, y, onClose, onEdit, onCopy, onExport, onDelete }: Props) {
   const menu = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -44,6 +45,7 @@ export function SkinContextMenu({ name, x, y, onClose, onEdit, onExport, onDelet
 
   const actions = [
     { label: '编辑', Icon: Pencil, run: onEdit },
+    { label: '复制', Icon: Copy, run: onCopy },
     { label: '导出', Icon: ArrowDownToLine, run: onExport },
     { label: '删除', Icon: Trash2, run: onDelete },
   ];

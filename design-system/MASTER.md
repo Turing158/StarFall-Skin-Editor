@@ -9,7 +9,7 @@
 
 ## Layout
 
-Use a compact header for branding and a GitHub icon linking to the project repository. Place PNG export to the right of the canvas mode tabs and import in the skin library. Keep the introduction compact and give the editor the main area. On desktop, use a tool rail, canvas, and inspector. On mobile, use horizontal tools, a canvas, and a two-column inspector. Open keyboard help from the tool rail.
+Use a compact header for branding, a text-labeled changelog button, and a GitHub icon linking to the project repository. The changelog opens a native modal dialog with a fixed title and current version above independently scrollable Markdown release notes. Keep the button text visible on mobile, trap focus while open, support Escape/backdrop dismissal, and return focus to the opener. Place PNG export to the right of the canvas mode tabs and import in the skin library. Keep the introduction compact and give the editor the main area. On desktop, use a tool rail, canvas, and inspector. On mobile, use horizontal tools, a canvas, and a two-column inspector. Open keyboard help from the tool rail.
 
 The three-line button below keyboard help toggles the skin library. On desktop, add the inspector's width to the tool rail and hide the inspector; replace the drawing tools, view control, and history with selectable skin rows. Keep keyboard help and the library toggle available at the bottom. On mobile, show the library above the canvas. Skin rows use pixelated character previews, truncated names, model details, and a checkmark for the current selection. Bound the list height and scroll within it.
 
@@ -18,6 +18,8 @@ The tool rail also offers a 12-swatch skin palette and shadow/highlight brushes.
 Pencil, fill, and the skin brush retain separate colors. Their pixel icons display each stored color inside a dark outline. Selection uses the button border and pressed state. The inspector labels which tool owns its color. Sampling updates the most recently selected color tool. Choosing a skin swatch activates the skin brush and preserves the pencil and fill colors.
 
 The color picker includes a vertical 0%–100% opacity slider over a checkerboard to the right of the saturation/value field, aligned to its height, with 100% at the top and 0% at the bottom. Keep the editable percentage beside HEX and both controls available at every breakpoint. The swatch previews alpha over a checkerboard. Each color tool retains its own RGBA color; RGB edits and skin presets preserve alpha, and eyedropping preserves the exact sampled alpha byte. Color strokes replace pixel RGBA without accumulating opacity. Render partial transparency in both canvas modes.
+
+The pencil slot opens a drawing-mode popover with pencil, square brush, and straight line choices. Keep a visible dropdown indicator and selected state; focus the selected choice on open and restore trigger focus on Escape or selection. Brush and line share the pencil color and a 1–16 px inspector slider (default 3 px). Pencil remains 1 px. Both canvas cursors show the clipped footprint; line previews stay separate from saved pixels until release. Keep the existing three-column mobile tool grid.
 
 ## Interaction
 

@@ -8,7 +8,7 @@ const hit = (x: number, y: number, face: Face = front) => ({ x, y, face });
 const empty = () => new Uint8ClampedArray(SIZE * SIZE * 4);
 
 describe('shared skin editing', () => {
-  it.each(['pencil', 'skin'] as const)('%s fills gaps in a stroke and undoes the entire gesture together', tool => {
+  it.each(['pencil', 'skin', 'hair'] as const)('%s fills gaps in a stroke and undoes the entire gesture together', tool => {
     const doc = new SkinDocument(empty());
     doc.paint(hit(8, 8), tool, '#FF0000');
     doc.paint(hit(15, 15), tool, '#FF0000');
@@ -130,7 +130,7 @@ describe('shared skin editing', () => {
 });
 
 describe('color alpha editing', () => {
-  it.each(['pencil', 'skin'] as const)('%s writes partial alpha without accumulating on overlapping strokes', tool => {
+  it.each(['pencil', 'skin', 'hair'] as const)('%s writes partial alpha without accumulating on overlapping strokes', tool => {
     const doc = new SkinDocument(createTemplate());
     const original = doc.pixels.slice();
     doc.paint(hit(8, 8), tool, '#E0804080');
@@ -167,7 +167,7 @@ describe('color alpha editing', () => {
     expect(doc.sample(10, 15)).toBe('#FF000040');
   });
 
-  it.each(['pencil', 'skin', 'fill'] as const)('%s supports fully transparent color and restores alpha through undo', tool => {
+  it.each(['pencil', 'skin', 'hair', 'fill'] as const)('%s supports fully transparent color and restores alpha through undo', tool => {
     const doc = new SkinDocument(empty());
     doc.paint(hit(8, 8), 'fill', '#33669980'); doc.endStroke();
     const original = doc.pixels.slice();

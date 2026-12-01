@@ -1,6 +1,7 @@
 import { createTemplate, hexToRgba, rgbaToHex, SIZE } from './skin';
-import type { Face, Model, OuterLayerMode, PixelHit, Rgba, Tool } from './skin';
-import { clampShadingOpacity, DEFAULT_SHADING_OPACITY } from './shading';
+import type { Face, Mode, Model, OuterLayerMode, PixelHit, Rgba, Tool } from './skin';
+import { DEFAULT_SHADING_OPACITY, shadePixel } from './shading';
+import { toolSize, visitStroke } from './brush';
 
 interface Frame { pixels: Uint8ClampedArray; name: string; model: Model; outerLayerMode: OuterLayerMode }
 export interface DocumentSnapshot {
@@ -25,6 +26,10 @@ export class SkinDocument {
   private previous: PixelHit | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private canvasDirty = true;
+  private displayCanvas: HTMLCanvasElement | null = null;
+  private displayDirty = true;
+  private line: { start: PixelHit; end: PixelHit | null; color: string; size: number } | null = null;
+  private hoverPreview: { owner: Mode; hit: PixelHit; tool: Tool; color: string; opacity: number; size: number } | null = null;
   private snapshot: DocumentSnapshot = { revision: 0, canUndo: false, canRedo: false, name: this.name, model: this.model, outerLayerMode: this.outerLayerMode };
 
   constructor(pixels = createTemplate()) { this.pixels = pixels.slice(); }
@@ -39,6 +44,11 @@ export class SkinDocument {
       canRedo: this.redoStack.length > 0,
       name: this.name, model: this.model, outerLayerMode: this.outerLayerMode,
     };
+    this.emitDisplay();
+  }
+  private emitDisplay() {
+    // Preview notifications redraw canvases without advancing the saved document snapshot.
+    this.displayDirty = true;
     this.listeners.forEach(listener => listener());
   }
   getCanvas() {
@@ -53,7 +63,68 @@ export class SkinDocument {
     }
     return this.canvas;
   }
+  getDisplayPixels() {
+    if (!this.line?.end && !this.hoverPreview) return this.pixels;
+    const pixels = this.pixels.slice();
+    if (this.line?.end) {
+      const { start, end, size, color } = this.line;
+      const rgba = hexToRgba(color);
+      if (rgba[3] === 0) rgba.fill(0);
+      visitStroke(start, end, size, (x, y) => pixels.set(rgba, (y * SIZE + x) * 4));
+    } else if (this.hoverPreview) {
+      const { hit, tool, color, opacity, size } = this.hoverPreview;
+      const rgba: Rgba = tool === 'eraser' ? [0, 0, 0, 0] : hexToRgba(color);
+      if (rgba[3] === 0) rgba.fill(0);
+      visitStroke(hit, hit, size, (x, y) => {
+        const index = (y * SIZE + x) * 4;
+        const result = tool === 'shadow' || tool === 'highlight' ? shadePixel(this.pixels, index, tool, opacity) : rgba;
+        if (result) pixels.set(result, index);
+      });
+    }
+    return pixels;
+  }
+  previewHover(owner: Mode, hit: PixelHit | null, tool: Tool, color: string, opacity = DEFAULT_SHADING_OPACITY, size = 1) {
+    if (!hit || this.before || this.line || !['pencil', 'brush', 'eraser', 'shadow', 'highlight'].includes(tool)) {
+      this.clearHoverPreview(owner);
+      return;
+    }
+    size = toolSize(tool, size);
+    const previous = this.hoverPreview;
+    if (previous?.owner === owner && previous.hit.face.key === hit.face.key && previous.hit.x === hit.x && previous.hit.y === hit.y && previous.tool === tool && previous.color === color && previous.opacity === opacity && previous.size === size) return;
+    this.hoverPreview = { owner, hit, tool, color, opacity, size };
+    this.emitDisplay();
+  }
+  clearHoverPreview(owner?: Mode) {
+    if (!this.hoverPreview || (owner && this.hoverPreview.owner !== owner)) return;
+    this.hoverPreview = null;
+    this.emitDisplay();
+  }
+  getDisplayCanvas() {
+    if (!this.displayCanvas) {
+      this.displayCanvas = document.createElement('canvas');
+      this.displayCanvas.width = this.displayCanvas.height = SIZE;
+    }
+    if (this.displayDirty) {
+      this.displayCanvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(this.getDisplayPixels()), SIZE, SIZE), 0, 0);
+      this.displayDirty = false;
+    }
+    return this.displayCanvas;
+  }
+  commitLine() {
+    const line = this.line;
+    this.cancelLine();
+    if (!line?.end) return;
+    this.paint(line.start, 'brush', line.color, DEFAULT_SHADING_OPACITY, line.size);
+    this.paint(line.end, 'brush', line.color, DEFAULT_SHADING_OPACITY, line.size);
+    this.endStroke();
+  }
+  cancelLine() {
+    if (!this.line) return;
+    this.line = null;
+    this.emitDisplay();
+  }
   beginStroke() {
+    this.clearHoverPreview();
     if (this.before) return;
     this.before = this.frame();
     this.changed = false;
@@ -61,6 +132,7 @@ export class SkinDocument {
   }
   breakLine() { this.previous = null; }
   endStroke = () => {
+    this.cancelLine();
     if (!this.before) return;
     if (this.changed) {
       this.undoStack.push(this.before);
@@ -84,43 +156,33 @@ export class SkinDocument {
     const index = (y * SIZE + x) * 4;
     return this.pixels[index + 3] ? rgbaToHex(this.pixels.subarray(index, index + 4)) : null;
   }
-  paint(hit: PixelHit | null, tool: Tool, color: string, opacity = DEFAULT_SHADING_OPACITY) {
+  paint(hit: PixelHit | null, tool: Tool, color: string, opacity = DEFAULT_SHADING_OPACITY, size = 1) {
+    this.clearHoverPreview();
+    if (tool === 'line') {
+      if (!this.line && hit) this.line = { start: hit, end: hit, color, size: toolSize(tool, size) };
+      if (this.line) {
+        this.line.end = hit?.face.key === this.line.start.face.key ? hit : null;
+        this.emitDisplay();
+      }
+      return null;
+    }
     if (!hit) { this.breakLine(); return null; }
     if (tool === 'picker') return this.sample(hit.x, hit.y) ?? '#00000000';
     this.beginStroke();
-    const shading = tool === 'shadow' || tool === 'highlight';
-    const strength = clampShadingOpacity(opacity) / 100;
     const rgba: Rgba = tool === 'eraser' ? [0, 0, 0, 0] : hexToRgba(color);
     if (rgba[3] === 0) rgba.fill(0);
     if (tool === 'fill') {
       this.fill(hit.x, hit.y, hit.face, rgba);
     } else {
       const start = this.previous?.face.key === hit.face.key ? this.previous : hit;
-      let x = start.x;
-      let y = start.y;
-      const dx = Math.abs(hit.x - x), dy = -Math.abs(hit.y - y);
-      const sx = x < hit.x ? 1 : -1, sy = y < hit.y ? 1 : -1;
-      let error = dx + dy;
-      for (;;) {
-        if (shading) {
+      visitStroke(start, hit, toolSize(tool, size), (x, y) => {
+        if (tool === 'shadow' || tool === 'highlight') {
           // Blend against the stroke's original pixels so overlapping samples stay even.
           const index = (y * SIZE + x) * 4;
-          const source = this.before!.pixels;
-          if (source[index + 3]) {
-            const target = tool === 'shadow' ? 0 : 255;
-            this.put(x, y, [
-              Math.round(source[index] + (target - source[index]) * strength),
-              Math.round(source[index + 1] + (target - source[index + 1]) * strength),
-              Math.round(source[index + 2] + (target - source[index + 2]) * strength),
-              source[index + 3],
-            ]);
-          }
+          const result = shadePixel(this.before!.pixels, index, tool, opacity);
+          if (result) this.put(x, y, result);
         } else this.put(x, y, rgba);
-        if (x === hit.x && y === hit.y) break;
-        const twice = 2 * error;
-        if (twice >= dy) { error += dy; x += sx; }
-        if (twice <= dx) { error += dx; y += sy; }
-      }
+      });
     }
     this.previous = hit;
     if (this.changed) this.emit();
@@ -141,6 +203,7 @@ export class SkinDocument {
     }
   }
   private restore(frame: Frame) {
+    this.clearHoverPreview();
     this.pixels = frame.pixels.slice();
     this.name = frame.name;
     this.model = frame.model;
@@ -185,6 +248,7 @@ export class SkinDocument {
   setModel(model: Model) {
     if (model === this.model) return;
     this.endStroke();
+    this.clearHoverPreview();
     this.undoStack.push(this.frame());
     if (this.undoStack.length > 50) this.undoStack.shift();
     this.redoStack = [];

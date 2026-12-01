@@ -1,7 +1,7 @@
 {
   "name": "sfse",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -9,12 +9,16 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
     "lint": "eslint .",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check:changelog": "node scripts/check-changelog.mjs",
+    "prebuild": "npm run check:changelog",
+    "version": "npm run check:changelog"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
     "three": "^0.181.0"
   },
   "devDependencies": {

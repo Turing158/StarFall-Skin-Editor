@@ -113,3 +113,52 @@ test('2D two-finger pan and pinch keep the texture upright without stray strokes
   await expect.poll(async () => (await canvas.boundingBox())!.y).toBeCloseTo(bounds.y + 20, 2);
   await expect(undo).toBeDisabled();
 });
+
+test('straight lines commit on touch release and cancel on pointer cancellation or a second finger in both views', async ({ page, context }) => {
+  await page.goto('/');
+  await expect(page.getByText('已保存到本地', { exact: true })).toBeVisible();
+  await page.getByLabel('十六进制颜色').fill('#FF0066');
+  await page.getByLabel('十六进制颜色').press('Enter');
+  await page.keyboard.press('l');
+  const undo = page.getByRole('button', { name: '撤销', exact: true });
+  const client = await context.newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', points: { x: number; y: number; id: number }[]) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  for (const mode of ['3d', '2d'] as const) {
+    await page.getByRole('button', { name: mode === '3d' ? '3D 模型' : '2D 纹理', exact: true }).click();
+    if (mode === '3d') {
+      await page.getByRole('combobox', { name: '模型视角' }).click();
+      await page.getByRole('option', { name: '正面', exact: true }).click();
+    }
+    const canvas = page.getByTestId(`canvas-${mode}`);
+    await canvas.scrollIntoViewIfNeeded();
+    const bounds = (await canvas.boundingBox())!;
+    const scale = bounds.height / (2 * Math.tan(34 * Math.PI / 360) * 74);
+    const start = mode === '3d'
+      ? { x: bounds.x + bounds.width / 2 - 2.5 * scale, y: bounds.y + bounds.height / 2 - 14.5 * scale, id: 1 }
+      : { x: bounds.x + bounds.width * 9.5 / 64, y: bounds.y + bounds.height * 9.5 / 64, id: 1 };
+    const end = { ...start, x: start.x + (mode === '3d' ? scale * 4 : bounds.width * 4 / 64) };
+    for (const cancel of ['touchCancel', 'pinch'] as const) {
+      await touch('touchStart', [start]);
+      await touch('touchMove', [end]);
+      await expect(undo).toBeDisabled();
+      if (cancel === 'pinch') {
+        await touch('touchStart', [end, { ...end, x: end.x + 30, id: 2 }]);
+        await touch('touchEnd', []);
+      } else await touch('touchCancel', []);
+      await expect(undo).toBeDisabled();
+    }
+    await touch('touchStart', [start]);
+    await touch('touchMove', [end]);
+    await expect(undo).toBeDisabled();
+    await touch('touchEnd', []);
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(undo).toBeDisabled();
+    await touch('touchStart', [start]);
+    await touch('touchEnd', []);
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(undo).toBeDisabled();
+  }
+});

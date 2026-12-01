@@ -5,6 +5,7 @@ import { createSkinSurface } from './surfaces';
 import { createDisplayBlock } from './displayBlock';
 import type { Face, Layer, Model, OuterLayerMode, Part, PixelHit, Tool } from '../editor/skin';
 import type { SkinDocument } from '../editor/document';
+import { brushBounds, toolSize } from '../editor/brush';
 
 export interface SceneSettings {
   model: Model;
@@ -15,6 +16,7 @@ export interface SceneSettings {
   tool: Tool;
   color: string;
   shadingOpacity: number;
+  brushSize: number;
   grid: boolean;
   interaction: 'draw' | 'orbit';
   active: boolean;
@@ -33,6 +35,7 @@ export class SkinScene {
   private renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
   private texture: THREE.CanvasTexture;
+  private occlusionMaterial: THREE.MeshBasicMaterial;
   private body = new THREE.Group();
   private displayBlock = createDisplayBlock();
   private surfaces: Surface[] = [];
@@ -81,10 +84,13 @@ export class SkinScene {
     this.controls.addEventListener('change', this.invalidate);
     this.controls.addEventListener('start', this.onOrbit);
     this.controls.update();
-    this.texture = new THREE.CanvasTexture(document.getCanvas());
+    this.texture = new THREE.CanvasTexture(document.getDisplayCanvas());
     this.texture.magFilter = this.texture.minFilter = THREE.NearestFilter;
     this.texture.generateMipmaps = false;
     this.texture.colorSpace = THREE.SRGBColorSpace;
+    // Only fully opaque texels write depth before the blended color pass. Sorting
+    // whole faces alone cannot occlude the intersecting sleeves and torso correctly.
+    this.occlusionMaterial = new THREE.MeshBasicMaterial({ map: this.texture, alphaTest: 1, colorWrite: false });
     this.scene.add(new THREE.AmbientLight(0xffffff, 2.1));
     const light = new THREE.DirectionalLight(0xffffff, 1.4);
     light.position.set(-20, 50, 40);
@@ -113,6 +119,7 @@ export class SkinScene {
     canvas.addEventListener('pointercancel', this.onCancel);
     canvas.addEventListener('lostpointercapture', this.onLost);
     canvas.addEventListener('pointerleave', this.onLeave);
+    window.addEventListener('keydown', this.onKeyDown);
     canvas.addEventListener('contextmenu', this.onContextMenu);
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     window.addEventListener('blur', this.onLost);
@@ -131,6 +138,8 @@ export class SkinScene {
     for (const face of allFaces(this.settings.model, this.settings.outerLayerMode)) {
       const material = new THREE.MeshLambertMaterial({ map: this.texture, transparent: true, alphaTest: 1 / 255, depthWrite: false });
       const mesh = createSkinSurface(face, this.settings.model, material);
+      // Share geometry and inherit visibility; picking still targets only the skin plane.
+      mesh.add(new THREE.Mesh(mesh.geometry, this.occlusionMaterial));
       const { width: horizontal, height: vertical } = mesh.geometry.parameters;
       const points: THREE.Vector3[] = [];
       for (let x = 0; x <= face.width; x++) {
@@ -152,8 +161,9 @@ export class SkinScene {
   }
 
   update(settings: SceneSettings) {
+    this.document.clearHoverPreview('3d');
     const rebuild = settings.model !== this.settings.model || settings.outerLayerMode !== this.settings.outerLayerMode;
-    if (settings.layer !== this.settings.layer || settings.tool !== this.settings.tool || settings.shadingOpacity !== this.settings.shadingOpacity || settings.active !== this.settings.active || settings.interaction !== this.settings.interaction) this.finish();
+    if (settings.layer !== this.settings.layer || settings.tool !== this.settings.tool || settings.shadingOpacity !== this.settings.shadingOpacity || settings.brushSize !== this.settings.brushSize || settings.color !== this.settings.color || settings.visibleParts !== this.settings.visibleParts || settings.showLayers !== this.settings.showLayers || settings.active !== this.settings.active || settings.interaction !== this.settings.interaction) this.finish();
     this.settings = settings;
     if (rebuild) { this.finish(); this.buildModel(); }
     this.controls.mouseButtons.LEFT = settings.interaction === 'orbit' ? THREE.MOUSE.ROTATE : undefined as unknown as THREE.MOUSE;
@@ -163,7 +173,7 @@ export class SkinScene {
       grid.visible = settings.grid && face.layer === settings.layer;
     }
     this.highlight.visible = false;
-    this.hoverPoint = null;
+    if (!settings.active || settings.interaction !== 'draw') this.hoverPoint = null;
     this.hoverKey = '';
     this.renderer.domElement.style.cursor = settings.interaction === 'orbit' ? 'grab' : 'crosshair';
     this.invalidate();
@@ -196,15 +206,18 @@ export class SkinScene {
       this.hoverKey = key;
       this.callbacks.onHover(result?.hit ?? null);
     }
-    this.highlight.visible = !!result && this.settings.interaction === 'draw';
+    this.highlight.visible = !!result && this.settings.interaction === 'draw' && (this.pointers.size === 0 || this.drawing);
+    const idle = this.settings.active && this.settings.interaction === 'draw' && !this.drawing && !this.pendingTouch && this.pointers.size === 0;
+    this.document.previewHover('3d', idle ? result?.hit ?? null : null, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize);
     if (result) {
       const { mesh, hit } = result;
       const { width, height } = mesh.geometry.parameters;
-      const x = ((hit.x - hit.face.x + 0.5) / hit.face.width - 0.5) * width;
-      const rawY = (0.5 - (hit.y - hit.face.y + 0.5) / hit.face.height) * height;
+      const bounds = brushBounds(hit, toolSize(this.settings.tool, this.settings.brushSize));
+      const x = ((bounds.x - hit.face.x + bounds.width / 2) / hit.face.width - 0.5) * width;
+      const rawY = (0.5 - (bounds.y - hit.face.y + bounds.height / 2) / hit.face.height) * height;
       this.highlight.position.copy(mesh.localToWorld(new THREE.Vector3(x, hit.face.name === 'bottom' ? -rawY : rawY, 0.025)));
       this.highlight.quaternion.copy(mesh.quaternion);
-      this.highlight.scale.set(width / hit.face.width, height / hit.face.height, 1);
+      this.highlight.scale.set(bounds.width * width / hit.face.width, bounds.height * height / hit.face.height, 1);
     }
     this.dirty = true;
     return result?.hit ?? null;
@@ -212,12 +225,15 @@ export class SkinScene {
 
   private drawAt(clientX: number, clientY: number) {
     const hit = this.hover(clientX, clientY);
-    const color = this.document.paint(hit, this.settings.tool, this.settings.color, this.settings.shadingOpacity);
+    const color = this.document.paint(hit, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize);
     if (color) this.callbacks.onPick(color);
   }
   private onDown = (event: PointerEvent) => {
+    if (!this.settings.active) return;
+    this.document.clearHoverPreview('3d');
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (this.pointers.size > 1) {
+      this.onLeave();
       this.finish();
       if (event.pointerType === 'touch' && this.settings.interaction === 'draw') {
         this.controls.enabled = false;
@@ -240,6 +256,7 @@ export class SkinScene {
     if (this.settings.tool === 'fill' || this.settings.tool === 'picker') this.finish();
   };
   private onMove = (event: PointerEvent) => {
+    if (!this.settings.active) return;
     if (this.pointers.has(event.pointerId)) this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (this.pointers.size > 1 && event.pointerType === 'touch' && this.settings.interaction === 'draw') {
       const [a, b] = Array.from(this.pointers.values());
@@ -250,7 +267,7 @@ export class SkinScene {
       this.highlight.visible = false;
       return;
     }
-    this.hoverPoint = { x: event.clientX, y: event.clientY };
+    this.hoverPoint = event.pointerType === 'touch' ? null : { x: event.clientX, y: event.clientY };
     if (this.pendingTouch?.id === event.pointerId) {
       const start = this.pendingTouch;
       if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return;
@@ -263,17 +280,25 @@ export class SkinScene {
     this.invalidate();
   };
   private onUp = (event: PointerEvent) => {
+    if (!this.pointers.has(event.pointerId)) return;
     if (this.pendingTouch?.id === event.pointerId) this.drawAt(this.pendingTouch.x, this.pendingTouch.y);
+    else if (this.drawing) this.drawAt(event.clientX, event.clientY);
+    if (this.settings.tool === 'line') this.document.commitLine();
     this.onCancel(event);
   };
   private onCancel = (event: PointerEvent) => {
+    this.onLeave();
     this.pointers.delete(event.pointerId);
     this.pinchDistance = 0;
     this.finish();
     if (this.renderer.domElement.hasPointerCapture(event.pointerId)) this.renderer.domElement.releasePointerCapture(event.pointerId);
   };
-  private onLost = () => { this.pointers.clear(); this.finish(); };
+  private onLost = () => { this.pointers.clear(); this.finish(); this.onLeave(); };
+  private onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && this.settings.active) { this.finish(); this.onLeave(); }
+  };
   private onLeave = () => {
+    this.document.clearHoverPreview('3d');
     this.hoverPoint = null;
     this.hoverKey = '';
     this.document.breakLine();
@@ -289,6 +314,7 @@ export class SkinScene {
     this.callbacks.onError('3D 显示暂时中断，作品已保留。请切换至 2D 编辑，或刷新页面恢复。');
   };
   private finish() {
+    this.document.clearHoverPreview('3d');
     this.drawing = false;
     this.pendingTouch = null;
     this.controls.enabled = true;
@@ -309,12 +335,12 @@ export class SkinScene {
     if (!this.settings.active || !this.dirty) return;
     // Resizing clears the WebGL buffer, so redraw before yielding to the browser.
     this.resize();
+    if (this.hoverPoint && !this.drawing) this.hover(this.hoverPoint.x, this.hoverPoint.y);
     if (this.textureDirty) {
-      this.document.getCanvas();
+      this.document.getDisplayCanvas();
       this.texture.needsUpdate = true;
       this.textureDirty = false;
     }
-    if (this.hoverPoint && !this.drawing) this.hover(this.hoverPoint.x, this.hoverPoint.y);
     // Leave soles, isolated parts and transparent layers clear for editing.
     this.displayBlock.visible = this.camera.position.y > 1 && this.settings.showLayers.base &&
       Object.values(this.settings.visibleParts).every(Boolean);
@@ -356,6 +382,7 @@ export class SkinScene {
     canvas.removeEventListener('pointercancel', this.onCancel);
     canvas.removeEventListener('lostpointercapture', this.onLost);
     canvas.removeEventListener('pointerleave', this.onLeave);
+    window.removeEventListener('keydown', this.onKeyDown);
     canvas.removeEventListener('contextmenu', this.onContextMenu);
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     window.removeEventListener('blur', this.onLost);
@@ -367,6 +394,7 @@ export class SkinScene {
     this.displayBlock.material.map?.dispose();
     this.displayBlock.material.dispose();
     this.texture.dispose();
+    this.occlusionMaterial.dispose();
     this.highlight.geometry.dispose();
     (this.highlight.material as THREE.Material).dispose();
     this.renderer.dispose();

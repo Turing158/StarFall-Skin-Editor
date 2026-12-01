@@ -4,13 +4,14 @@ import type { SavedSkin } from '../storage/projects';
 import { SkinThumbnail } from './SkinThumbnail';
 import { SkinContextMenu } from './SkinContextMenu';
 
-export function SkinLibrary({ skins, currentId, open, disabled, onSelect, onEdit, onExport, onDelete, onAdd, onImport }: {
+export function SkinLibrary({ skins, currentId, open, disabled, onSelect, onEdit, onCopy, onExport, onDelete, onAdd, onImport }: {
   skins: SavedSkin[];
   currentId: string;
   open: boolean;
   disabled: boolean;
   onSelect: (skin: SavedSkin) => void;
   onEdit: (skin: SavedSkin) => void;
+  onCopy: (skin: SavedSkin) => void;
   onExport: (skin: SavedSkin) => void;
   onDelete: (skin: SavedSkin) => void;
   onAdd: () => void;
@@ -62,6 +63,6 @@ export function SkinLibrary({ skins, currentId, open, disabled, onSelect, onEdit
       </li>)}
     </ul>
     {open && !disabled && context && target && <SkinContextMenu key={target.id} name={target.name} x={context.x} y={context.y}
-      onClose={closeMenu} onEdit={() => onEdit(target)} onExport={() => onExport(target)} onDelete={() => onDelete(target)} />}
+      onClose={closeMenu} onEdit={() => onEdit(target)} onCopy={() => onCopy(target)} onExport={() => onExport(target)} onDelete={() => onDelete(target)} />}
   </section>;
 }

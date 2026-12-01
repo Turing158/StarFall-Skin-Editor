@@ -4,6 +4,17 @@ type IconName = Tool | 'hand' | 'layers' | 'model' | 'tools';
 type Sprite = readonly [color: string, path: string][];
 const outline = '#202820';
 const sprites: Record<IconName, Sprite> = {
+  brush: [
+    [outline, 'M10 0h5v5h-2v2h-2v2H9v4H7v2H1V9h2V7h4V5h2V3h1z'],
+    ['#b99d67', 'M11 1h3v3h-2v2h-2v2H8V6h2V4h1z'],
+    ['#e5e7ba', 'M6 7h2v1h1v2H7V9H5z'],
+    ['ink', 'M3 9h2v1h2v2H5v2H2v-3h1z'],
+  ],
+  line: [
+    [outline, 'M11 1h4v4h-2v2h-2v2H9v2H7v2H5v2H1v-4h2V9h2V7h2V5h2V3h2z'],
+    ['ink', 'M12 2h2v2h-2zM10 4h2v2h-2zM8 6h2v2H8zM6 8h2v2H6zM4 10h2v2H4zM2 12h2v2H2z'],
+    ['#f5efc7', 'M12 2h1v1h-1zM2 12h1v1H2z'],
+  ],
   pencil: [
     [outline, 'M1 11h1V9h2V7h2V5h2V3h2V1h4v1h1v1h1v4h-2v2h-2v2h-2v2H8v2H5v1H1z'],
     ['ink', 'M3 10h1V8h2V6h2V4h2v1h1v2h1v1h-2v2H8v2H6v1H4z'],
@@ -38,6 +49,13 @@ const sprites: Record<IconName, Sprite> = {
     ['#187a80', 'M8 4h1V3h2v3H9v1H8z'],
     ['#ffffff26', 'M4 7h1v6H4zM5 7h2v1H5z'],
     ['#00000014', 'M6 10h2v1H6zM5 13h1v1H5z'],
+  ],
+  hair: [
+    [outline, 'M4 1h8v1h2v2h1v10h-3v-2h-1v3H5v-3H4v2H1V4h1V2h2z'],
+    ['ink', 'M4 2h8v1h1v2h1v8h-1V9h-2V7H9V5H7v2H5v2H3v4H2V5h1V3h1z'],
+    ['#ddb98f', 'M7 6h2v2h2v4h-1v2H6v-2H5V8h2z'],
+    ['#ffffff33', 'M4 4h2V3h4v1H6v2H4z'],
+    ['#00000033', 'M11 4h1v2h1v6h-1V8h-1z'],
   ],
   shadow: [
     [outline, 'M6 1h5v2H9v5h2v2h4v3h-2v1h-2v1H6v-1H4v-1H2v-2H1V6h1V4h2V2h2z'],

@@ -8,6 +8,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / 'public' / 'fonts'
 text = ''.join(path.read_text() for path in (ROOT / 'src').rglob('*') if path.suffix in ('.ts', '.tsx'))
+text += (ROOT / 'CHANGELOG.md').read_text()
 characters = ''.join(sorted(set(re.findall(r'[^\x00-\x7f]', text))))
 query = urllib.parse.urlencode({'family': 'Noto Sans SC:wght@400;600', 'text': characters, 'display': 'swap'})
 request = urllib.request.Request('https://fonts.googleapis.com/css2?' + query, headers={'User-Agent': 'Mozilla/5.0'})
