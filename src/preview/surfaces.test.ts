@@ -3,6 +3,7 @@ import { MeshBasicMaterial, Raycaster, Vector3 } from 'three';
 import { allFaces, uvToPixel } from '../editor/skin';
 import type { FaceName, Model, Part } from '../editor/skin';
 import { createSkinSurface } from './surfaces';
+import { mirroredFace, mirroredPixel } from '../editor/symmetry';
 
 // Minecraft atlas origins and model-space axes, independent of generated geometry.
 const atlas: Record<Part, [number, number, number, number]> = {
@@ -19,6 +20,33 @@ const axes: Record<FaceName, { normal: number[]; right: number[]; down: number[]
 };
 
 describe('model-space ray picking against the Minecraft atlas', () => {
+  it.each(['classic', 'slim'] as const)('%s symmetry matches a reflection in world space for every face and layer', model => {
+    const material = new MeshBasicMaterial();
+    for (const face of allFaces(model)) {
+      const target = mirroredFace(face, model, 'full')!;
+      const sourceMesh = createSkinSurface(face, model, material);
+      const targetMesh = createSkinSurface(target, model, material);
+      sourceMesh.updateMatrixWorld(true);
+      targetMesh.updateMatrixWorld(true);
+      const { width, height } = sourceMesh.geometry.parameters;
+      for (const [x, y] of [[0, 0], [face.width - 1, 0], [0, face.height - 1], [face.width - 1, face.height - 1], [1, 1]]) {
+        const point = sourceMesh.localToWorld(new Vector3(((x + 0.5) / face.width - 0.5) * width,
+          (0.5 - (y + 0.5) / face.height) * height * (face.name === 'bottom' ? -1 : 1), 0));
+        point.x *= -1;
+        const normal = new Vector3(0, 0, 1).transformDirection(sourceMesh.matrixWorld);
+        normal.x *= -1;
+        const ray = new Raycaster(point.clone().addScaledVector(normal, 2), normal.clone().negate());
+        const intersection = ray.intersectObject(targetMesh, false)[0];
+        expect(intersection?.uv, face.key).toBeDefined();
+        const picked = uvToPixel(intersection.uv!.x, intersection.uv!.y, target);
+        expect(mirroredPixel(face.x + x, face.y + y, face, target), face.key).toEqual(picked);
+        expect(mirroredPixel(picked.x, picked.y, target, face)).toEqual({ x: face.x + x, y: face.y + y, face });
+      }
+      sourceMesh.geometry.dispose();
+      targetMesh.geometry.dispose();
+    }
+    material.dispose();
+  });
   for (const model of ['classic', 'slim'] as Model[]) {
     it(`${model}: every part, layer and face has correctly oriented edge pixels`, () => {
       const material = new MeshBasicMaterial();

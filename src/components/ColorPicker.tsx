@@ -15,7 +15,7 @@ function toHex(h: number, s: number, v: number) {
   return '#' + channels.map(value => Math.round((value + m) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
-export function ColorPicker({ color, onChange }: { color: string; onChange: (color: string) => void }) {
+export function ColorPicker({ color, onChange, onCommit }: { color: string; onChange: (color: string) => void; onCommit: (color: string) => void }) {
   const rgb = color.slice(0, 7);
   const alpha = hexToRgba(color)[3];
   const opacity = Math.round(alpha / 255 * 100);
@@ -24,6 +24,20 @@ export function ColorPicker({ color, onChange }: { color: string; onChange: (col
   const [draft, setDraft] = useState(rgb.toUpperCase());
   const [opacityDraft, setOpacityDraft] = useState(String(opacity));
   const ownColor = useRef(rgb);
+  const pendingColor = useRef<string | null>(null);
+  const nativeInput = useRef<HTMLInputElement>(null);
+  const updateColor = (next: string) => { pendingColor.current = next; onChange(next); };
+  const commitColor = () => {
+    if (pendingColor.current !== null) onCommit(pendingColor.current);
+    pendingColor.current = null;
+  };
+  useEffect(() => {
+    const input = nativeInput.current!;
+    // Native color dialogs emit input while previewing and change on acceptance.
+    const commit = () => { onCommit(withColorAlpha(input.value, alpha)); pendingColor.current = null; };
+    input.addEventListener('change', commit);
+    return () => input.removeEventListener('change', commit);
+  }, [alpha, onCommit]);
   useEffect(() => {
     setDraft(rgb.toUpperCase());
     if (ownColor.current !== rgb) {
@@ -35,7 +49,7 @@ export function ColorPicker({ color, onChange }: { color: string; onChange: (col
   const change = (next: typeof hsv) => {
     setHsv(next);
     ownColor.current = toHex(next.h, next.s, next.v);
-    onChange(withColorAlpha(ownColor.current, alpha));
+    updateColor(withColorAlpha(ownColor.current, alpha));
   };
   const position = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -43,13 +57,13 @@ export function ColorPicker({ color, onChange }: { color: string; onChange: (col
   };
   const commitHex = () => {
     const hex = draft.startsWith('#') ? draft : '#' + draft;
-    if (/^#[0-9a-f]{6}$/i.test(hex)) onChange(withColorAlpha(hex, alpha));
+    if (/^#[0-9a-f]{6}$/i.test(hex) && hex.toUpperCase() !== rgb.toUpperCase()) updateColor(withColorAlpha(hex, alpha));
     else setDraft(rgb.toUpperCase());
   };
   const changeOpacity = (value: number) => {
     const next = Math.round(Math.max(0, Math.min(100, value)));
     setOpacityDraft(String(next));
-    onChange(withColorAlpha(rgb, Math.round(next / 100 * 255)));
+    updateColor(withColorAlpha(rgb, Math.round(next / 100 * 255)));
   };
   const commitOpacity = () => {
     const value = Number(opacityDraft);
@@ -59,7 +73,7 @@ export function ColorPicker({ color, onChange }: { color: string; onChange: (col
       else setOpacityDraft(String(opacity));
     } else setOpacityDraft(String(opacity));
   };
-  return <div className="color-picker">
+  return <div className="color-picker" onPointerUp={commitColor} onPointerCancel={commitColor} onLostPointerCapture={commitColor} onKeyUp={commitColor} onBlur={commitColor}>
     <div className="saturation-field" role="slider" tabIndex={0} aria-label="颜色饱和度与明度，左右调整饱和度，上下调整明度"
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(hsv.s * 100)} aria-valuetext={`饱和度 ${Math.round(hsv.s * 100)}%，明度 ${Math.round(hsv.v * 100)}%`}
       style={{ '--hue': `hsl(${hsv.h} 100% 50%)` } as CSSProperties}
@@ -73,8 +87,8 @@ export function ColorPicker({ color, onChange }: { color: string; onChange: (col
     <label className="sr-only" htmlFor={opacityId}>颜色不透明度</label>
     <input id={opacityId} className="color-alpha-slider" type="range" min="0" max="100" step="1" value={opacity} aria-orientation="vertical" aria-valuetext={`${opacity}%`} title="不透明度" style={{ '--alpha-color': rgb } as CSSProperties} onChange={event => changeOpacity(Number(event.target.value))} />
     <input className="hue-slider" type="range" min="0" max="359" value={Math.round(hsv.h)} aria-label="色相" onChange={event => change({ ...hsv, h: Number(event.target.value) })} />
-    <div className="color-value"><label className="native-color" title="打开系统取色器"><input type="color" value={rgb} aria-label="系统取色器" onChange={event => onChange(withColorAlpha(event.target.value, alpha))} /><span style={{ '--swatch-color': color } as CSSProperties} /></label>
-      <label className="hex-field"><span>HEX</span><input value={draft} aria-label="十六进制颜色" spellCheck={false} maxLength={7} onChange={event => setDraft(event.target.value)} onBlur={commitHex} onKeyDown={event => { if (event.key === 'Enter') { commitHex(); event.currentTarget.blur(); } }} /></label>
+    <div className="color-value"><label className="native-color" title="打开系统取色器"><input ref={nativeInput} type="color" value={rgb} aria-label="系统取色器" onChange={event => updateColor(withColorAlpha(event.target.value, alpha))} /><span style={{ '--swatch-color': color } as CSSProperties} /></label>
+      <label className="hex-field"><span>HEX</span><input value={draft} aria-label="十六进制颜色" spellCheck={false} maxLength={7} onChange={event => setDraft(event.target.value)} onBlur={commitHex} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></label>
       <label className="color-opacity"><input type="number" min="0" max="100" step="1" inputMode="numeric" aria-label="颜色不透明度百分比" value={opacityDraft} onChange={event => setOpacityDraft(event.target.value)} onBlur={commitOpacity} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /><span>%</span></label>
     </div>
   </div>;

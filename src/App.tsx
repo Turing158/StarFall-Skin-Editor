@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDownToLine, Box, Check, CheckCheck, ChevronLeft, CircleHelp,
-  Eye, EyeOff, Grid2X2, Keyboard, ScrollText,
+  Eye, EyeOff, Film, Grid2X2, Keyboard, ScrollText,
   Maximize, Menu, Minus, MousePointer2, Pencil,
   Plus, Redo2, RotateCcw, ShieldCheck, Undo2, X,
 } from 'lucide-react';
@@ -15,6 +15,8 @@ import { clampShadingOpacity, DEFAULT_SHADING_OPACITY } from './editor/shading';
 import { Viewer3D } from './preview/Viewer3D';
 import type { ViewerHandle } from './preview/Viewer3D';
 import { ColorPicker } from './components/ColorPicker';
+import { ColorPalette } from './components/ColorPalette';
+import { useColorLibrary } from './storage/useColorLibrary';
 import { ModelSwitch } from './components/ModelSwitch';
 import { ToolIcon } from './components/ToolIcon';
 import { PencilTools, PENCIL_TOOLS } from './components/PencilTools';
@@ -22,6 +24,9 @@ import { BrushControls } from './components/BrushControls';
 import { clampBrushSize } from './editor/brush';
 import { ToneTools } from './components/ToneTools';
 import { ShadingControls } from './components/ShadingControls';
+import { SymmetryControls } from './components/SymmetryControls';
+import { MirrorDialog } from './components/MirrorDialog';
+import { ShowcaseDialog } from './components/ShowcaseDialog';
 import { Modal } from './components/Modal';
 import { ChangelogDialog } from './components/ChangelogDialog';
 import { NewSkinDialog } from './components/NewSkinDialog';
@@ -63,6 +68,9 @@ const COLOR_TOOL_LABELS = { pencil: '铅笔', fill: '填充', skin: '肤色', ha
 export default function App() {
   const [skin] = useState(() => new SkinDocument());
   const snapshot = useSyncExternalStore(skin.subscribe, skin.getSnapshot);
+  const colorLibrary = useColorLibrary();
+  const rememberToolColor = colorLibrary.remember;
+  useEffect(() => skin.subscribeColorUse(rememberToolColor), [skin, rememberToolColor]);
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState<Mode>('3d');
   const [tool, setTool] = useState<Tool>('pencil');
@@ -77,16 +85,22 @@ export default function App() {
   const [toolColors, setToolColors] = useState<Record<ColorTool, string>>({ pencil: '#8CC8B5', fill: '#8CC8B5', skin: '#D5A080', hair: '#5C3A2A' });
   const [colorTool, setColorTool] = useState<ColorTool>('pencil');
   const color = toolColors[colorTool];
+  const recentColorTool = colorTool === 'pencil' ? pencilTool : colorTool === 'fill' ? 'fill' : null;
+  const rememberColor = useCallback((next: string) => {
+    if (recentColorTool) rememberToolColor(next, recentColorTool);
+  }, [recentColorTool, rememberToolColor]);
   const [layer, setLayer] = useState<Layer>('base');
   const [showLayers, setShowLayers] = useState({ base: true, outer: true });
   const [visibleParts, setVisibleParts] = useState(allVisible);
+  const [symmetryEnabled, setSymmetryEnabled] = useState(false);
+  const symmetry = useMemo(() => ({ enabled: symmetryEnabled, visibleParts }), [symmetryEnabled, visibleParts]);
   const [isolated, setIsolated] = useState<Part | null>(null);
   const [grid, setGrid] = useState(false);
   const [interaction, setInteraction] = useState<'draw' | 'orbit'>('draw');
   const [zoom, setZoom] = useState(6);
   const [viewPreset, setViewPreset] = useState<ViewPreset>('perspective');
   const [hover, setHover] = useState<PixelHit | null>(null);
-  const [dialog, setDialog] = useState<'help' | 'new-skin' | 'changelog' | null>(null);
+  const [dialog, setDialog] = useState<'help' | 'new-skin' | 'changelog' | 'mirror' | 'showcase' | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SavedSkin | null>(null);
   const [deleting, setDeleting] = useState(false);
   const dialogOpen = dialog !== null || deleteTarget !== null;
@@ -182,7 +196,8 @@ export default function App() {
   }, [skin, colorTool]);
   const picked = useCallback((next: string) => {
     setToolColors(current => ({ ...current, [colorTool]: next }));
-  }, [colorTool]);
+    rememberColor(next);
+  }, [colorTool, rememberColor]);
   const openHelp = useCallback(() => { skin.endStroke(); setPencilPanelOpen(false); setOpenPalette(null); setDialog('help'); }, [skin]);
   const closeDialog = () => setDialog(null);
 
@@ -333,8 +348,8 @@ export default function App() {
     else viewer.current?.view(preset);
   };
   const sceneSettings = useMemo(() => ({
-    model: snapshot.model, outerLayerMode: snapshot.outerLayerMode, tool, color, shadingOpacity, brushSize: activeBrushSize, layer, showLayers, visibleParts, grid, interaction, active: mode === '3d' && !dialogOpen,
-  }), [snapshot.model, snapshot.outerLayerMode, tool, color, shadingOpacity, activeBrushSize, layer, showLayers, visibleParts, grid, interaction, mode, dialogOpen]);
+    model: snapshot.model, outerLayerMode: snapshot.outerLayerMode, tool, color, shadingOpacity, brushSize: activeBrushSize, symmetry, layer, showLayers, visibleParts, grid, interaction, active: mode === '3d' && !dialogOpen,
+  }), [snapshot.model, snapshot.outerLayerMode, tool, color, shadingOpacity, activeBrushSize, symmetry, layer, showLayers, visibleParts, grid, interaction, mode, dialogOpen]);
   const sceneCallbacks = useMemo(() => ({ onPick: picked, onHover: setHover, onOrbit: () => setViewPreset('perspective'), onError: (message: string) => notify(message, true) }), [picked, notify]);
   const saveLabel = saveState === 'saved' ? '已保存到本地' : saveState === 'saving' ? '正在保存…' : saveState === 'error' ? '保存失败，请导出' : '正在恢复作品…';
   const selectedToolLabel = PENCIL_TOOLS.find(item => item.id === tool)?.label ?? TOOLS.find(item => item.id === tool)?.label ?? (tool === 'skin' || tool === 'hair' ? COLOR_TOOL_LABELS[tool] : tool === 'shadow' ? '阴影' : '高光');
@@ -403,7 +418,11 @@ export default function App() {
                   openPalette={openPalette}
                   onPaletteOpenChange={setOpenPalette}
                   colors={toolColors}
-                  onTone={(target, next) => { setToolColors(current => ({ ...current, [target]: withColorAlpha(next, hexToRgba(current[target])[3]) })); changeTool(target); }}
+                  onTone={(target, next) => {
+                    changeTool(target);
+                    const value = withColorAlpha(next, hexToRgba(toolColors[target])[3]);
+                    setToolColors(current => ({ ...current, [target]: value }));
+                  }}
                 />
                 <div className="rail-divider" />
                 <button className={`tool-button ${interaction === 'orbit' ? 'selected' : ''}`} aria-label={mode === '2d' ? '平移视图 (H)' : '旋转视角 (H)'} aria-pressed={interaction === 'orbit'} onClick={() => { skin.endStroke(); setInteraction(current => current === 'draw' ? 'orbit' : 'draw'); }} title={mode === '2d' ? '平移视图 · H' : '旋转视角 · H'}><ToolIcon name="hand" /><span>{mode === '2d' ? '平移' : '旋转'}</span><kbd>H</kbd></button>
@@ -453,8 +472,11 @@ export default function App() {
             </div>
           </div>
           <div className={`viewport ${mode === '2d' ? 'is-2d' : ''}`}>
-            <div className="stage-top"><span className="size-badge"><span aria-hidden="true" />64 × 64 PX</span><button className={`icon-button stage-button ${grid ? 'selected' : ''}`} onClick={() => setGrid(current => !current)} aria-label="显示像素网格" aria-pressed={grid} title="显示像素网格"><Grid2X2 size={18} /></button></div>
-            {ready ? <><div className="view-layer" hidden={mode !== '3d'}><Viewer3D ref={viewer} document={skin} settings={sceneSettings} callbacks={sceneCallbacks} /></div><div className="view-layer" hidden={mode !== '2d'}><Editor2D ref={editor2d} document={skin} model={snapshot.model} outerLayerMode={snapshot.outerLayerMode} tool={tool} color={color} shadingOpacity={shadingOpacity} brushSize={activeBrushSize} layer={layer} showLayers={showLayers} visibleParts={visibleParts} interaction={interaction === 'orbit' ? 'pan' : 'draw'} onZoomChange={setZoom} grid={grid} active={mode === '2d' && !dialogOpen} onHover={setHover} onPick={picked} /></div></> : <div className="loading-state"><div className="loading-pixels"><i /><i /><i /></div><span>正在准备你的画布…</span></div>}
+            <div className="stage-top"><span className="size-badge"><span aria-hidden="true" />64 × 64 PX</span><div className="stage-actions">
+              <button type="button" className="button showcase-open" aria-haspopup="dialog" disabled={!ready || busy} onClick={() => { skin.endStroke(); skin.clearHoverPreview(); setHover(null); setPencilPanelOpen(false); setOpenPalette(null); setDialog('showcase'); }}><Film size={16} aria-hidden="true" />动作预览</button>
+              <button className={`icon-button stage-button ${grid ? 'selected' : ''}`} onClick={() => setGrid(current => !current)} aria-label="显示像素网格" aria-pressed={grid} title="显示像素网格"><Grid2X2 size={18} /></button>
+            </div></div>
+            {ready ? <><div className="view-layer" hidden={mode !== '3d'}><Viewer3D ref={viewer} document={skin} settings={sceneSettings} callbacks={sceneCallbacks} /></div><div className="view-layer" hidden={mode !== '2d'}><Editor2D ref={editor2d} document={skin} model={snapshot.model} outerLayerMode={snapshot.outerLayerMode} tool={tool} color={color} shadingOpacity={shadingOpacity} brushSize={activeBrushSize} symmetry={symmetry} layer={layer} showLayers={showLayers} visibleParts={visibleParts} interaction={interaction === 'orbit' ? 'pan' : 'draw'} onZoomChange={setZoom} grid={grid} active={mode === '2d' && !dialogOpen} onHover={setHover} onPick={picked} /></div></> : <div className="loading-state"><div className="loading-pixels"><i /><i /><i /></div><span>正在准备你的画布…</span></div>}
             {busy && <div className="busy-overlay" role="status">正在导入皮肤…</div>}
             <div className="stage-bottom"><div className="axis-indicator" aria-hidden="true"><span className="axis-y">Y</span><span className="axis-z">Z</span><span className="axis-x">X</span><svg viewBox="0 0 48 48"><path d="M24 27V8m0 19L8 36m16-9 16 9" /></svg></div><div className="view-controls"><button className="icon-button" aria-label="缩小" onClick={() => zoomBy(-1)} disabled={mode === '2d' && zoom <= MIN_2D_ZOOM}><Minus size={16} /></button><button className="view-reset" onClick={resetView} title="重置视角">{mode === '3d' ? <><Maximize size={14} /><span>适应画布</span></> : `${Math.round(zoom * 100)}%`}</button><button className="icon-button" aria-label="放大" onClick={() => zoomBy(1)} disabled={mode === '2d' && zoom >= MAX_2D_ZOOM}><Plus size={16} /></button><span className="controls-divider" /><button className="icon-button" aria-label="重置视角" title="重置视角" onClick={resetView}><RotateCcw size={15} /></button></div>{mode === '3d' ? <ViewSelect value={viewPreset} onChange={changeViewPreset} /> : <span className="texture-label">PNG TEXTURE</span>}</div>
           </div>
@@ -473,7 +495,9 @@ export default function App() {
                 <BrushControls size={eraserSize} tool="eraser" onChange={size => { skin.endStroke(); setEraserSize(clampBrushSize(size)); }} />
               </> : <>
                 <div className="section-heading"><h2><ToolIcon name="skin" color="#ddb684" />颜色</h2><span className="section-meta color-tool-label">{tool === 'brush' || tool === 'line' ? selectedToolLabel : COLOR_TOOL_LABELS[colorTool]}</span></div>
-                <ColorPicker key={colorTool} color={color} onChange={changeColor} />
+                <ColorPicker key={recentColorTool ?? colorTool} color={color} onChange={changeColor} onCommit={rememberColor} />
+                {recentColorTool && <ColorPalette color={color} recent={colorLibrary.recent[recentColorTool]}
+                  storageError={colorLibrary.storageError} onSelect={next => { changeColor(next); rememberColor(next); }} />}
               </>}
               {(tool === 'brush' || tool === 'line') && <BrushControls size={brushSize} tool={tool} onChange={size => { skin.endStroke(); setBrushSize(clampBrushSize(size)); }} />}
             </section>
@@ -491,7 +515,14 @@ export default function App() {
                 </div>)}
               </div>
             </section>
-            <section className="inspector-section model-section"><div className="section-heading"><h2><ToolIcon name="model" />模型</h2><ModelSwitch model={snapshot.model} onChange={model => skin.setModel(model)} /></div><div className="parts-heading"><span>身体部位</span>{isolated ? <button className="text-button" onClick={() => { setIsolated(null); setVisibleParts(allVisible); }}>显示全部</button> : <span>点选隔离</span>}</div><div className="parts-grid">{PARTS.map(part => <div className={`part-item ${isolated === part ? 'isolated' : ''} ${!visibleParts[part] ? 'part-hidden' : ''}`} key={part}><button className="part-label" onClick={() => isolatePart(part)} aria-label={`隔离${PART_LABELS[part]}`} aria-pressed={isolated === part}>{PART_LABELS[part]}</button><button className="part-eye" onClick={() => togglePart(part)} aria-label={`${visibleParts[part] ? '隐藏' : '显示'}${PART_LABELS[part]}`} aria-pressed={visibleParts[part]}>{visibleParts[part] ? <Eye size={13} /> : <EyeOff size={13} />}</button></div>)}</div></section>
+            <section className="inspector-section model-section">
+              <div className="section-heading"><h2><ToolIcon name="model" />模型</h2><ModelSwitch model={snapshot.model} onChange={model => skin.setModel(model)} /></div>
+              <div className="parts-heading"><span>身体部位</span>{isolated ? <button className="text-button" onClick={() => { setIsolated(null); setVisibleParts(allVisible); }}>显示全部</button> : <span>点选隔离</span>}</div>
+              <div className="parts-grid">{PARTS.map(part => <div className={`part-item ${isolated === part ? 'isolated' : ''} ${!visibleParts[part] ? 'part-hidden' : ''}`} key={part}><button className="part-label" onClick={() => isolatePart(part)} aria-label={`隔离${PART_LABELS[part]}`} aria-pressed={isolated === part}>{PART_LABELS[part]}</button><button className="part-eye" onClick={() => togglePart(part)} aria-label={`${visibleParts[part] ? '隐藏' : '显示'}${PART_LABELS[part]}`} aria-pressed={visibleParts[part]}>{visibleParts[part] ? <Eye size={13} /> : <EyeOff size={13} />}</button></div>)}</div>
+              <SymmetryControls enabled={symmetryEnabled} disabled={!ready || busy} onToggle={() => {
+                skin.endStroke(); skin.clearHoverPreview(); setSymmetryEnabled(current => !current);
+              }} onMirror={() => { skin.endStroke(); skin.clearHoverPreview(); setOpenPalette(null); setDialog('mirror'); }} />
+            </section>
           </div>
         </aside>
       </div>
@@ -501,6 +532,13 @@ export default function App() {
     {notice && <div className={`toast ${notice.error ? 'toast-error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <CircleHelp size={17} /> : <Check size={17} />}<span>{notice.text}</span><button className="icon-button" aria-label="关闭提示" onClick={() => setNotice(null)}><X size={15} /></button></div>}
     {dialog === 'new-skin' && <NewSkinDialog onClose={closeDialog} onCreate={createSkin} />}
     {dialog === 'changelog' && <ChangelogDialog onClose={closeDialog} />}
+    {dialog === 'showcase' && <ShowcaseDialog skin={skin} onClose={closeDialog} />}
+    {dialog === 'mirror' && <MirrorDialog initialPart={isolated ?? 'rightArm'} layer={layer} outerLayerMode={snapshot.outerLayerMode}
+      onClose={closeDialog} onApply={(part, scope) => {
+        const changed = skin.mirrorPart(part, scope);
+        closeDialog(); setHover(null);
+        notify(changed ? '部位镜像已完成，可撤销。' : '镜像前后相同，没有修改像素。');
+      }} />}
     {deleteTarget && <Modal title="删除皮肤" onClose={() => { if (!deleting) setDeleteTarget(null); }}>
       <div className="delete-skin-content">
         <p>确定删除「{deleteTarget.name}」吗？删除后无法恢复。</p>

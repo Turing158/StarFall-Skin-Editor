@@ -6,6 +6,7 @@ import { createDisplayBlock } from './displayBlock';
 import type { Face, Layer, Model, OuterLayerMode, Part, PixelHit, Tool } from '../editor/skin';
 import type { SkinDocument } from '../editor/document';
 import { brushBounds, toolSize } from '../editor/brush';
+import type { SymmetryOptions } from '../editor/symmetry';
 
 export interface SceneSettings {
   model: Model;
@@ -17,6 +18,7 @@ export interface SceneSettings {
   color: string;
   shadingOpacity: number;
   brushSize: number;
+  symmetry?: SymmetryOptions;
   grid: boolean;
   interaction: 'draw' | 'orbit';
   active: boolean;
@@ -163,7 +165,7 @@ export class SkinScene {
   update(settings: SceneSettings) {
     this.document.clearHoverPreview('3d');
     const rebuild = settings.model !== this.settings.model || settings.outerLayerMode !== this.settings.outerLayerMode;
-    if (settings.layer !== this.settings.layer || settings.tool !== this.settings.tool || settings.shadingOpacity !== this.settings.shadingOpacity || settings.brushSize !== this.settings.brushSize || settings.color !== this.settings.color || settings.visibleParts !== this.settings.visibleParts || settings.showLayers !== this.settings.showLayers || settings.active !== this.settings.active || settings.interaction !== this.settings.interaction) this.finish();
+    if (settings.layer !== this.settings.layer || settings.tool !== this.settings.tool || settings.shadingOpacity !== this.settings.shadingOpacity || settings.brushSize !== this.settings.brushSize || settings.symmetry !== this.settings.symmetry || settings.color !== this.settings.color || settings.visibleParts !== this.settings.visibleParts || settings.showLayers !== this.settings.showLayers || settings.active !== this.settings.active || settings.interaction !== this.settings.interaction) this.finish();
     this.settings = settings;
     if (rebuild) { this.finish(); this.buildModel(); }
     this.controls.mouseButtons.LEFT = settings.interaction === 'orbit' ? THREE.MOUSE.ROTATE : undefined as unknown as THREE.MOUSE;
@@ -208,7 +210,7 @@ export class SkinScene {
     }
     this.highlight.visible = !!result && this.settings.interaction === 'draw' && (this.pointers.size === 0 || this.drawing);
     const idle = this.settings.active && this.settings.interaction === 'draw' && !this.drawing && !this.pendingTouch && this.pointers.size === 0;
-    this.document.previewHover('3d', idle ? result?.hit ?? null : null, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize);
+    this.document.previewHover('3d', idle ? result?.hit ?? null : null, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize, this.settings.symmetry);
     if (result) {
       const { mesh, hit } = result;
       const { width, height } = mesh.geometry.parameters;
@@ -225,7 +227,7 @@ export class SkinScene {
 
   private drawAt(clientX: number, clientY: number) {
     const hit = this.hover(clientX, clientY);
-    const color = this.document.paint(hit, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize);
+    const color = this.document.paint(hit, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize, this.settings.symmetry);
     if (color) this.callbacks.onPick(color);
   }
   private onDown = (event: PointerEvent) => {

@@ -56,6 +56,194 @@ test.beforeEach(async ({ page }) => {
   await waitForSaved(page);
 });
 
+test('recent colors keep separate tool histories, exact alpha and refresh recovery', async ({ page }) => {
+  const recent = page.getByRole('group', { name: '最近颜色', exact: true });
+  const opacity = page.getByRole('spinbutton', { name: '颜色不透明度百分比', exact: true });
+  await expect(recent).toHaveCount(0);
+  await color(page, '#123456');
+  await opacity.fill('50');
+  await opacity.press('Enter');
+  await expect(recent.getByRole('button').first()).toHaveAccessibleName('选择颜色 #12345680 · 不透明度 50%');
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
+
+  await page.getByRole('button', { name: '填充 (G)', exact: true }).click();
+  await expect(recent).toHaveCount(0);
+  await color(page, '#ABCDEF');
+  await expect(recent.getByRole('button')).toHaveAccessibleName('选择颜色 #ABCDEF · 不透明度 100%');
+  await page.keyboard.press('Shift+b');
+  await expect(recent).toHaveCount(0);
+  await color(page, '#FEDCBA');
+  await expect(recent.getByRole('button')).toHaveAccessibleName('选择颜色 #FEDCBA80 · 不透明度 50%');
+  await page.keyboard.press('l');
+  await expect(recent).toHaveCount(0);
+  await color(page, '#456789');
+  await expect(recent.getByRole('button')).toHaveAccessibleName('选择颜色 #45678980 · 不透明度 50%');
+  await page.keyboard.press('b');
+  await expect(recent.getByRole('button')).toHaveCount(2);
+  await recent.getByRole('button').first().press('Enter');
+  await expect(opacity).toHaveValue('50');
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await click2D(page, 11, 11);
+  await expect.poll(() => storedPixel(page, 11, 11)).toEqual([18, 52, 86, 128]);
+  await page.reload();
+  await waitForSaved(page);
+  await expect(recent.getByRole('button')).toHaveCount(2);
+  await expect(recent.getByRole('button').first()).toHaveAccessibleName('选择颜色 #12345680 · 不透明度 50%');
+  for (const [key, label] of [
+    ['g', '选择颜色 #ABCDEF · 不透明度 100%'],
+    ['Shift+b', '选择颜色 #FEDCBA80 · 不透明度 50%'],
+    ['l', '选择颜色 #45678980 · 不透明度 50%'],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(recent.getByRole('button')).toHaveAccessibleName(label);
+  }
+});
+
+test('recent colors commit once per adjustment and include exact 2D and 3D eyedrops', async ({ page }) => {
+  const recent = page.getByRole('group', { name: '最近颜色', exact: true });
+  const field = page.getByRole('slider', { name: '颜色饱和度与明度，左右调整饱和度，上下调整明度' });
+  const bounds = (await field.boundingBox())!;
+  await page.mouse.move(bounds.x + 20, bounds.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width - 20, bounds.y + 50, { steps: 12 });
+  await expect(recent).toHaveCount(0);
+  await page.mouse.up();
+  await expect(recent.getByRole('button')).toHaveCount(1);
+  await field.focus();
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.down('ArrowRight');
+  await expect(recent.getByRole('button')).toHaveCount(1);
+  await page.keyboard.up('ArrowRight');
+  await expect(recent.getByRole('button')).toHaveCount(2);
+  await color(page, '#123456');
+  await page.getByRole('spinbutton', { name: '颜色不透明度百分比', exact: true }).fill('50');
+  await page.getByRole('spinbutton', { name: '颜色不透明度百分比', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await click2D(page, 11, 11);
+  await color(page, '#ABCDEF');
+  await page.getByRole('button', { name: '取色 (I)', exact: true }).click();
+  await click2D(page, 11, 11);
+  await expect(recent.getByRole('button').first()).toHaveAccessibleName('选择颜色 #12345680 · 不透明度 50%');
+  await color(page, '#ABCDEF');
+  await page.getByRole('button', { name: '3D 模型', exact: true }).click();
+  const point = await frontHeadPixel(page, 3, 3);
+  await page.mouse.click(point.x, point.y);
+  await expect(recent.getByRole('button').first()).toHaveAccessibleName('选择颜色 #12345680 · 不透明度 50%');
+  await expect(recent.getByRole('button', { name: '选择颜色 #12345680 · 不透明度 50%', exact: true })).toHaveCount(1);
+});
+
+test('recent colors exclude skin and hair presets, adjustments, drawing and eyedrops', async ({ page }) => {
+  const recent = page.getByRole('group', { name: '最近颜色', exact: true });
+  await color(page, '#123456');
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await click2D(page, 10, 10);
+  const before = await page.evaluate(() => localStorage.getItem('sfse:color-library:v2'));
+  for (const [label, preset] of [['肤色', '肤色 自然 #D5A080'], ['发色', '发色 自然棕 #5C3A2A']]) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await page.getByRole('dialog', { name: label, exact: true }).getByRole('button', { name: preset, exact: true }).click();
+    await expect(recent).toHaveCount(0);
+    await click2D(page, 11, 11);
+    await color(page, '#C7A294');
+    await click2D(page, 12, 11);
+    await page.getByRole('button', { name: '取色 (I)', exact: true }).click();
+    await click2D(page, 10, 10);
+    await expect(page.getByRole('textbox', { name: '十六进制颜色' })).toHaveValue('#123456');
+    await expect(recent).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('sfse:color-library:v2'))).toBe(before);
+  }
+  await page.keyboard.press('b');
+  await expect(recent.getByRole('button')).toHaveCount(1);
+  await page.getByRole('button', { name: '皮肤列表', exact: true }).click();
+  await page.getByRole('button', { name: '添加皮肤', exact: true }).click();
+  await page.getByRole('button', { name: '创建皮肤', exact: true }).click();
+  await page.getByRole('button', { name: '收起皮肤列表', exact: true }).click();
+  await expect(recent.getByRole('button')).toHaveAccessibleName('选择颜色 #123456 · 不透明度 100%');
+});
+
+test('recent colors stay bounded and usable when saving fails', async ({ page }) => {
+  await page.evaluate(() => {
+    localStorage.setItem('sfse:color-library:v2', JSON.stringify({ version: 2, recent: {
+      pencil: Array.from({ length: 12 }, (_, index) => `#${index.toString(16).padStart(6, '0')}`),
+      brush: [], line: [], fill: ['#ABCDEF'],
+    } }));
+  });
+  await page.reload();
+  await waitForSaved(page);
+  const recent = page.getByRole('group', { name: '最近颜色', exact: true });
+  await expect(recent.getByRole('button')).toHaveCount(12);
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Unavailable', 'QuotaExceededError'); }; });
+  await color(page, '#123456');
+  await expect(page.getByText('最近颜色暂时无法保存，刷新后可能丢失。', { exact: true })).toBeVisible();
+  await expect(recent.getByRole('button')).toHaveCount(12);
+  await expect(recent.getByRole('button').first()).toHaveAccessibleName('选择颜色 #123456 · 不透明度 100%');
+  await recent.getByRole('button').last().click();
+  await expect(page.getByRole('textbox', { name: '十六进制颜色' })).toHaveValue('#00000A');
+  await page.keyboard.press('g');
+  await expect(recent.getByRole('button')).toHaveAccessibleName('选择颜色 #ABCDEF · 不透明度 100%');
+});
+
+test('symmetric drawing stays enabled across views and undoes both sides as one stroke', async ({ page }) => {
+  const original = [await storedPixel(page, 8, 8), await storedPixel(page, 15, 8)];
+  const toggle = page.getByRole('switch', { name: '对称绘制', exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await color(page, '#FA1267');
+  await click2D(page, 8, 8);
+  for (const x of [8, 15]) await expect.poll(() => storedPixel(page, x, 8)).toEqual([250, 18, 103, 255]);
+  await page.getByRole('button', { name: '3D 模型', exact: true }).click();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  for (const [i, x] of [8, 15].entries()) await expect.poll(() => storedPixel(page, x, 8)).toEqual(original[i]);
+  await expect(toggle).toBeChecked();
+  const point = await frontHeadPixel(page, 1, 3);
+  await page.mouse.click(point.x, point.y);
+  for (const x of [9, 14]) await expect.poll(() => storedPixel(page, x, 11)).toEqual([250, 18, 103, 255]);
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  const leftArm = await storedPixel(page, 39, 52);
+  await page.getByRole('button', { name: '隐藏左臂', exact: true }).click();
+  await click2D(page, 44, 20);
+  await expect.poll(() => storedPixel(page, 44, 20)).toEqual([250, 18, 103, 255]);
+  expect(await storedPixel(page, 39, 52)).toEqual(leftArm);
+  await page.reload();
+  await waitForSaved(page);
+  for (const x of [9, 14]) expect(await storedPixel(page, x, 11)).toEqual([250, 18, 103, 255]);
+});
+
+test('part mirror dialog copies both slim arm layers and restores them in one undo', async ({ page }) => {
+  await page.getByRole('switch', { name: '手臂模型：标准 / 纤细' }).click();
+  await page.getByRole('button', { name: '2D 纹理', exact: true }).click();
+  await color(page, '#FA1267');
+  await click2D(page, 44, 20);
+  await page.getByRole('button', { name: '外层', exact: true }).click();
+  await color(page, '#1234EF');
+  await click2D(page, 44, 36);
+  await waitForSaved(page);
+  const base = await storedPixel(page, 38, 52);
+  const outer = await storedPixel(page, 54, 52);
+  const opener = page.getByRole('button', { name: '部位镜像…', exact: true });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: '部位镜像', exact: true });
+  await dialog.getByLabel('来源部位').selectOption('rightArm');
+  await dialog.getByLabel('镜像范围').selectOption('both');
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
+  expect(await storedPixel(page, 38, 52)).toEqual(base);
+  await opener.click();
+  await dialog.getByLabel('镜像范围').selectOption('both');
+  await dialog.getByRole('button', { name: '镜像复制', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => storedPixel(page, 38, 52)).toEqual([250, 18, 103, 255]);
+  await expect.poll(() => storedPixel(page, 54, 52)).toEqual([18, 52, 239, 255]);
+  expect(await storedPixel(page, 44, 20)).toEqual([250, 18, 103, 255]);
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect.poll(() => storedPixel(page, 38, 52)).toEqual(base);
+  await expect.poll(() => storedPixel(page, 54, 52)).toEqual(outer);
+  await page.getByRole('button', { name: '重做', exact: true }).click();
+  await expect.poll(() => storedPixel(page, 54, 52)).toEqual([18, 52, 239, 255]);
+});
+
 test('model view selection keeps full opening and closing motion and supports keyboard navigation', async ({ page }) => {
   const selector = page.getByRole('combobox', { name: '模型视角' });
   const list = page.getByRole('listbox', { name: '模型视角' });

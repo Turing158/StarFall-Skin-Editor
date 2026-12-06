@@ -6,6 +6,7 @@ import type { Layer, Model, OuterLayerMode, Part, PixelHit, Tool } from './skin'
 import { clampZoom, fitTextureZoom, pinchView, screenToTexture, wheelZoomFactor } from './view2d';
 import type { Pinch2D, Point2D, View2D } from './view2d';
 import { brushBounds, toolSize } from './brush';
+import type { SymmetryOptions } from './symmetry';
 
 export interface Editor2DHandle {
   reset: () => void;
@@ -20,6 +21,7 @@ interface Props {
   color: string;
   shadingOpacity: number;
   brushSize: number;
+  symmetry?: SymmetryOptions;
   layer: Layer;
   visibleParts: Record<Part, boolean>;
   showLayers: Record<Layer, boolean>;
@@ -60,7 +62,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
   const previewHover = useCallback((hit: PixelHit | null) => {
     const current = latest.current;
     const idle = current.active && current.interaction === 'draw' && drawing.current === null && !pendingTouch.current && !gesture.current && !multiTouch.current && !keyboardLine.current;
-    skin.previewHover('2d', idle ? hit : null, current.tool, current.color, current.shadingOpacity, current.brushSize);
+    skin.previewHover('2d', idle ? hit : null, current.tool, current.color, current.shadingOpacity, current.brushSize, current.symmetry);
   }, [skin]);
   const finishPaint = useCallback(() => {
     drawing.current = null;
@@ -201,9 +203,9 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
     cancelInteraction();
     if (!active || interaction !== 'draw') hoverPoint.current = null;
     if (hoverPoint.current) locate(hoverPoint.current);
-  }, [active, interaction, props.tool, props.color, props.shadingOpacity, props.brushSize, layer, model, outerLayerMode, visibleParts, showLayers, cancelInteraction, locate]);
+  }, [active, interaction, props.tool, props.color, props.shadingOpacity, props.brushSize, props.symmetry, layer, model, outerLayerMode, visibleParts, showLayers, cancelInteraction, locate]);
   const paint = (hit: PixelHit | null) => {
-    const picked = skin.paint(hit, props.tool, props.color, props.shadingOpacity, props.brushSize);
+    const picked = skin.paint(hit, props.tool, props.color, props.shadingOpacity, props.brushSize, props.symmetry);
     if (picked) props.onPick(picked);
   };
   const pair = () => {

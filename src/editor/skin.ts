@@ -7,6 +7,7 @@ export type ShadingTool = 'shadow' | 'highlight';
 export type PaletteTool = 'skin' | 'hair';
 export type ColorTool = 'pencil' | 'fill' | PaletteTool;
 export type PencilTool = 'pencil' | 'brush' | 'line';
+export type RecentColorTool = PencilTool | 'fill';
 export type Tool = ColorTool | PencilTool | 'eraser' | 'picker' | ShadingTool;
 export type Mode = '2d' | '3d';
 export type Rgba = [number, number, number, number];

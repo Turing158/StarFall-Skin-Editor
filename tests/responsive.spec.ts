@@ -45,6 +45,57 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByText('已保存到本地', { exact: true })).toBeVisible();
 });
 
+test('recent colors wrap and remain reachable by touch and keyboard at all widths', async ({ page }) => {
+  for (let index = 0; index < 12; index++) {
+    const hex = page.getByRole('textbox', { name: '十六进制颜色' });
+    await hex.fill(`#${(0x123456 + index * 0x10203).toString(16)}`); await hex.press('Enter');
+  }
+  for (const [width, height] of [[320, 740], [375, 812], [600, 900], [768, 1024], [812, 375], [1024, 900], [1440, 1080]]) {
+    await page.setViewportSize({ width, height });
+    const recent = page.getByRole('group', { name: '最近颜色', exact: true });
+    const swatch = recent.getByRole('button').last();
+    await swatch.scrollIntoViewIfNeeded();
+    const bounds = (await swatch.boundingBox())!;
+    expect(bounds.width).toBe(32);
+    expect(bounds.height).toBe(32);
+    await swatch.tap();
+    await recent.getByRole('button').last().press('Enter');
+    await expect(recent.getByRole('button').first()).toBeFocused();
+    await expect(recent.getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(recent.getByRole('button')).toHaveCount(12);
+    const layout = await recent.evaluate(element => ({ display: getComputedStyle(element).display, wrap: getComputedStyle(element).flexWrap, gap: getComputedStyle(element).gap, fits: element.scrollWidth <= element.clientWidth }));
+    expect(layout).toEqual({ display: 'flex', wrap: 'wrap', gap: '6px', fits: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (width === 375 || width === 1440) await page.locator('.color-section').screenshot({ path: `artifacts/recent-colors-${width}.png` });
+  }
+});
+
+test('symmetry controls and mirror dialog fit mobile, landscape and desktop', async ({ page }) => {
+  for (const [width, height] of [[375, 812], [812, 375], [1440, 1080]]) {
+    await page.setViewportSize({ width, height });
+    const toggle = page.locator('.model-section').getByRole('switch', { name: '对称绘制', exact: true });
+    await toggle.scrollIntoViewIfNeeded();
+    const bounds = (await toggle.boundingBox())!;
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    await toggle.tap();
+    await expect(toggle).toBeChecked();
+    await toggle.press('Space');
+    await expect(toggle).not.toBeChecked();
+    await page.locator('.model-section').screenshot({ path: `artifacts/model-symmetry-${width}x${height}.png` });
+    await page.getByRole('button', { name: '部位镜像…', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '部位镜像', exact: true });
+    await dialog.getByLabel('来源部位').selectOption('head');
+    const apply = dialog.getByRole('button', { name: '翻转部位', exact: true });
+    await apply.scrollIntoViewIfNeeded();
+    await expect(apply).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `artifacts/mirror-dialog-${width}x${height}.png` });
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('small screens preserve controls and do not overflow horizontally', async ({ page }) => {
   const header = page.getByRole('banner');
   for (const width of [375, 768, 1024, 1440]) {

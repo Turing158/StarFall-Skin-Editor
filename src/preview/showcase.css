@@ -1,0 +1,50 @@
+.showcase-modal[open] { display: flex; flex-direction: column; width: min(960px, calc(100% - 26px)); overflow: hidden; }
+.showcase-modal .modal-heading { flex: none; }
+.showcase-modal .modal-heading .icon-button { width: 44px; height: 44px; }
+.showcase-content { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 24px; padding: 18px 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.showcase-preview { min-width: 0; align-self: start; }
+.showcase-caption { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.showcase-caption > :first-child { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.showcase-caption > :last-child { flex: none; }
+.showcase-stage { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; background: var(--stage); }
+.showcase-stage.is-transparent { background-color: var(--well); background-image: conic-gradient(var(--surface) 25%, transparent 0 50%, var(--surface) 0 75%, transparent 0); background-size: 24px 24px; }
+.showcase-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.showcase-stage canvas:active { cursor: grabbing; }
+.showcase-camera { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.showcase-camera .icon-button { width: 44px; height: 44px; background: var(--raised); }
+.showcase-view-label { flex: 1; min-width: 0; }
+.showcase-modal select { width: 100%; min-width: 0; min-height: 44px; padding: 6px 8px; border: 2px solid var(--edge); background: var(--well); font-size: 14px; }
+.showcase-hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 8px; }
+.showcase-settings { min-width: 0; padding: 0; border: 0; }
+.showcase-section { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 2px solid var(--line); }
+.showcase-section h3 { font: 20px var(--font-pixel); margin-bottom: 12px; }
+.showcase-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.showcase-actions .button { background: var(--well); }
+.showcase-actions .button.selected { background: var(--grass-dark); color: var(--grass); --rim-color: var(--grass-edge); }
+.showcase-modal .button { min-height: 44px; }
+.showcase-playback { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.showcase-playback .button { padding-inline: 8px; gap: 5px; }
+.showcase-progress { display: grid; gap: 4px; margin-top: 14px; font-size: 13px; }
+.showcase-progress > span { display: flex; justify-content: space-between; }
+.showcase-progress output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.showcase-progress input { width: 100%; min-width: 0; height: 44px; accent-color: var(--grass); }
+.showcase-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.showcase-check input { width: 18px; height: 18px; accent-color: var(--grass); }
+.showcase-color { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; min-height: 44px; }
+.showcase-color input { width: 66px; height: 44px; padding: 4px; border: 2px solid var(--edge); background: var(--well); cursor: pointer; }
+.showcase-size { display: grid; gap: 10px; font-size: 14px; }
+.showcase-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 16px; border-top: 3px solid var(--line); padding-top: 14px; }
+.showcase-export-status { min-width: 0; font-size: 13px; }
+.showcase-export-status .showcase-hint { margin-top: 4px; }
+.showcase-error { color: var(--error); margin-top: 6px; }
+.showcase-success { color: var(--grass); margin-top: 6px; }
+@media (max-width: 660px) {
+  .showcase-modal { padding: 16px; }
+  .showcase-modal .modal-heading h2 { font-size: 20px; }
+  .showcase-content { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .showcase-preview { width: 100%; max-width: 400px; justify-self: center; }
+  .showcase-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .showcase-actions .button { padding-inline: 6px; }
+  .showcase-footer { flex-wrap: wrap; gap: 10px; }
+  .showcase-footer > .button { width: 100%; }
+}
