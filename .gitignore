@@ -19,6 +19,8 @@ coverage/
 
 # Local agent instructions
 AGENTS.md
+plan/
+design-system/
 
 # Python cache from maintenance scripts
 __pycache__/

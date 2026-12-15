@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Box } from 'lucide-react';
 import type { SkinDocument } from '../editor/document';
+import type { PixelHit } from '../editor/skin';
 import { SkinScene } from './scene';
 import type { SceneCallbacks, SceneSettings } from './scene';
 
@@ -9,9 +10,9 @@ export interface ViewerHandle {
   zoom: (factor: number) => void;
   view: (view: 'front' | 'back' | 'left' | 'right') => void;
 }
-interface Props { document: SkinDocument; settings: SceneSettings; callbacks: SceneCallbacks }
+interface Props { document: SkinDocument; settings: SceneSettings; callbacks: SceneCallbacks; linkedHit?: PixelHit | null }
 
-export const Viewer3D = forwardRef<ViewerHandle, Props>(function Viewer3D({ document, settings, callbacks }, ref) {
+export const Viewer3D = forwardRef<ViewerHandle, Props>(function Viewer3D({ document, settings, callbacks, linkedHit }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const scene = useRef<SkinScene | null>(null);
   const latest = useRef({ settings, callbacks });
@@ -36,6 +37,7 @@ export const Viewer3D = forwardRef<ViewerHandle, Props>(function Viewer3D({ docu
     return () => { scene.current?.dispose(); scene.current = null; };
   }, [document]);
   useEffect(() => { scene.current?.update(settings); }, [settings]);
+  useEffect(() => { scene.current?.setLinkedHit(linkedHit ?? null); }, [linkedHit]);
   return <div className="viewer-3d" ref={container}>
     {error && <div className="canvas-error" role="alert"><Box size={32} /><p>{error}</p></div>}
   </div>;

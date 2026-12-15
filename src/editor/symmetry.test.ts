@@ -201,3 +201,55 @@ describe('whole part mirroring', () => {
     expect(doc.pixels).toEqual(original);
   });
 });
+
+describe('edit locks', () => {
+  it('preserves each destination alpha in previews, lines and mirrored copies', () => {
+    const pixels = empty();
+    pixels.set([1, 2, 3, 128], (20 * SIZE + 44) * 4);
+    pixels.set([4, 5, 6, 64], (52 * SIZE + 39) * 4);
+    pixels.set([7, 8, 9, 255], (52 * SIZE + 38) * 4);
+    const doc = new SkinDocument(pixels);
+    doc.toggleLock('transparency');
+    const start = hit('rightArm');
+    doc.paint(start, 'eraser', '#000000');
+    doc.endStroke();
+    doc.paint(hit('rightArm', 'outer'), 'fill', '#AABBCC');
+    doc.endStroke();
+    expect(doc.getSnapshot().canUndo).toBe(false);
+    doc.paint(start, 'line', '#AABBCC20', 20, 1, symmetry);
+    doc.paint(hit('rightArm', 'base', 'classic', 1), 'line', '#AABBCC20', 20, 1, symmetry);
+    const preview = doc.getDisplayPixels();
+    expect(read(preview, 44, 20)).toEqual([170, 187, 204, 128]);
+    expect(read(preview, 45, 20)).toEqual([0, 0, 0, 0]);
+    expect(read(preview, 39, 52)).toEqual([170, 187, 204, 64]);
+    doc.commitLine();
+    expect(doc.pixels).toEqual(preview);
+    doc.undo();
+    expect(doc.pixels).toEqual(pixels);
+    doc.mirrorPart('rightArm', 'both');
+    expect(read(doc.pixels, 39, 52)).toEqual([1, 2, 3, 64]);
+    expect(read(doc.pixels, 38, 52)).toEqual([7, 8, 9, 255]);
+  });
+
+  it('protects both layers from direct and mirrored edits while allowing sampling', () => {
+    const doc = new SkinDocument(empty().fill(255));
+    doc.toggleLock('leftArm');
+    for (const layer of ['base', 'outer'] as const) {
+      const target = hit('leftArm', layer);
+      expect(doc.paint(target, 'picker', '#000000')).toBe('#FFFFFF');
+      doc.paint(target, 'fill', '#000000', 20, 1, symmetry);
+      doc.endStroke();
+      expect(doc.getSnapshot().canUndo).toBe(false);
+      const source = hit('rightArm', layer);
+      doc.previewHover('3d', source, 'brush', '#112233', 20, 3, symmetry);
+      const preview = doc.getDisplayPixels();
+      doc.paint(source, 'brush', '#112233', 20, 3, symmetry);
+      doc.endStroke();
+      expect(doc.pixels).toEqual(preview);
+      expect(doc.sample(source.x, source.y)).toBe('#112233');
+      expect(doc.sample(target.x + 3, target.y)).toBe('#FFFFFF');
+      expect(doc.mirrorPart('rightArm', 'both')).toBe(false);
+      doc.undo();
+    }
+  });
+});

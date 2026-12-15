@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import { hexToRgba, withColorAlpha } from '../editor/skin';
+import { PixelSlider } from './PixelSlider';
 
 function toHsv(hex: string) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -85,8 +86,8 @@ export function ColorPicker({ color, onChange, onCommit }: { color: string; onCh
         change({ ...hsv, s: Math.max(0, Math.min(1, hsv.s + (event.key === 'ArrowRight' ? 0.02 : event.key === 'ArrowLeft' ? -0.02 : 0))), v: Math.max(0, Math.min(1, hsv.v + (event.key === 'ArrowUp' ? 0.02 : event.key === 'ArrowDown' ? -0.02 : 0))) });
       }}><span className="color-cursor" style={{ left: `calc(${hsv.s * 100}% - 6px)`, top: `calc(${(1 - hsv.v) * 100}% - 6px)`, backgroundColor: rgb }} /></div>
     <label className="sr-only" htmlFor={opacityId}>颜色不透明度</label>
-    <input id={opacityId} className="color-alpha-slider" type="range" min="0" max="100" step="1" value={opacity} aria-orientation="vertical" aria-valuetext={`${opacity}%`} title="不透明度" style={{ '--alpha-color': rgb } as CSSProperties} onChange={event => changeOpacity(Number(event.target.value))} />
-    <input className="hue-slider" type="range" min="0" max="359" value={Math.round(hsv.h)} aria-label="色相" onChange={event => change({ ...hsv, h: Number(event.target.value) })} />
+    <PixelSlider id={opacityId} className="color-alpha-slider" min={0} max={100} step={1} value={opacity} aria-orientation="vertical" aria-valuetext={`${opacity}%`} title="不透明度" style={{ '--alpha-color': rgb } as CSSProperties} onChange={event => changeOpacity(Number(event.target.value))} />
+    <PixelSlider className="hue-slider" min={0} max={359} value={Math.round(hsv.h)} aria-label="色相" onChange={event => change({ ...hsv, h: Number(event.target.value) })} />
     <div className="color-value"><label className="native-color" title="打开系统取色器"><input ref={nativeInput} type="color" value={rgb} aria-label="系统取色器" onChange={event => updateColor(withColorAlpha(event.target.value, alpha))} /><span style={{ '--swatch-color': color } as CSSProperties} /></label>
       <label className="hex-field"><span>HEX</span><input value={draft} aria-label="十六进制颜色" spellCheck={false} maxLength={7} onChange={event => setDraft(event.target.value)} onBlur={commitHex} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></label>
       <label className="color-opacity"><input type="number" min="0" max="100" step="1" inputMode="numeric" aria-label="颜色不透明度百分比" value={opacityDraft} onChange={event => setOpacityDraft(event.target.value)} onBlur={commitOpacity} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /><span>%</span></label>

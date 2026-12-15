@@ -5,9 +5,10 @@ import { createDisplayBlock } from './displayBlock';
 import { createPosedModel } from './posedModel';
 import { ACTIONS, samplePose } from './poses';
 import type { Action } from './poses';
+import { drawBackgroundImage } from './background';
 
 export type ShowcaseView = 'perspective' | 'front' | 'back' | 'left' | 'right';
-export interface ShowcaseOptions { background: string | null; base: boolean; outer: boolean }
+export interface ShowcaseOptions { background: string | null; backgroundImage?: HTMLImageElement | null; base: boolean; outer: boolean }
 
 /** An isolated presentation scene that only reads committed skin pixels. */
 export class ShowcaseScene {
@@ -24,10 +25,13 @@ export class ShowcaseScene {
   private lastReport = 0;
   private disposed = false;
   private contextLost = false;
+  private active = true;
   private playing = false;
   private action: Action = 'stand';
   private phase = 0;
   private speed = 1;
+  private modelKey: string;
+  private backgroundImage: HTMLImageElement | null = null;
 
   constructor(private container: HTMLElement, skin: SkinDocument, private callbacks: {
     onPhase: (phase: number) => void;
@@ -54,6 +58,7 @@ export class ShowcaseScene {
     this.texture.generateMipmaps = false;
     this.texture.colorSpace = THREE.SRGBColorSpace;
     const snapshot = skin.getSnapshot();
+    this.modelKey = `${snapshot.model}:${snapshot.outerLayerMode}`;
     this.model = createPosedModel(this.texture, snapshot.model, snapshot.outerLayerMode);
     this.scene.add(this.model.root, this.base, new THREE.AmbientLight(0xffffff, 2.1));
     const light = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -68,7 +73,32 @@ export class ShowcaseScene {
     document.addEventListener('visibilitychange', this.onVisibility);
   }
 
+  updateSkin(skin: SkinDocument) {
+    const snapshot = skin.getSnapshot();
+    const key = `${snapshot.model}:${snapshot.outerLayerMode}`;
+    if (key !== this.modelKey) {
+      this.scene.remove(this.model.root);
+      this.model.dispose();
+      this.model = createPosedModel(this.texture, snapshot.model, snapshot.outerLayerMode);
+      this.model.apply(samplePose(this.action, this.phase));
+      this.scene.add(this.model.root);
+      this.modelKey = key;
+    }
+    this.texture.image = skin.getCanvas();
+    this.texture.needsUpdate = true;
+    this.invalidate();
+  }
+  setActive(active: boolean) {
+    this.active = active;
+    this.controls.enabled = active;
+    if (!active) {
+      this.play(false);
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    } else this.invalidate();
+  }
   configure(options: ShowcaseOptions) {
+    this.backgroundImage = options.backgroundImage ?? null;
     this.renderer.setClearColor(options.background ?? 0x000000, options.background ? 1 : 0);
     this.base.visible = options.base;
     this.model.showOuter(options.outer);
@@ -108,7 +138,7 @@ export class ShowcaseScene {
   }
 
   async exportPng(size: number): Promise<Blob> {
-    if (this.disposed || this.contextLost) throw new Error('预览不可用，请关闭窗口后重试。');
+    if (this.disposed || this.contextLost) throw new Error('预览不可用，请返回编辑后重新进入动作预览。');
     if (![512, 1024, 2048].includes(size)) throw new Error('不支持的展示图尺寸。');
     this.play(false);
     const context = this.renderer.getContext();
@@ -119,14 +149,20 @@ export class ShowcaseScene {
     if (!outputContext) throw new Error('无法创建展示图，请重试。');
     const previousSize = this.renderer.getSize(new THREE.Vector2());
     const pixelRatio = this.renderer.getPixelRatio();
+    const aspect = this.camera.aspect;
     try {
+      this.camera.aspect = 1;
+      this.camera.updateProjectionMatrix();
       this.renderer.setDrawingBufferSize(size, size, 1);
       this.renderer.render(this.scene, this.camera);
-      if (context.isContextLost()) throw new Error('3D 预览暂时中断，请关闭窗口后重新打开。');
+      if (context.isContextLost()) throw new Error('3D 预览暂时中断，请返回编辑后重新进入动作预览。');
       // Copy synchronously before WebGL clears its drawing buffer. Canvas handles
       // unpremultiplication, retaining clean transparent edges in the PNG.
+      if (this.backgroundImage) drawBackgroundImage(outputContext, this.backgroundImage, size, size);
       outputContext.drawImage(this.renderer.domElement, 0, 0);
     } finally {
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
       this.renderer.setDrawingBufferSize(previousSize.x, previousSize.y, pixelRatio);
       this.renderer.render(this.scene, this.camera);
     }
@@ -143,7 +179,7 @@ export class ShowcaseScene {
     this.playing = false;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    this.callbacks.onError('3D 预览暂时中断，请关闭窗口后重新打开。');
+    this.callbacks.onError('3D 预览暂时中断，请返回编辑后重新进入动作预览。');
   };
   private onVisibility = () => {
     this.previousTime = null;
@@ -151,11 +187,11 @@ export class ShowcaseScene {
     else this.invalidate();
   };
   private invalidate = () => {
-    if (!this.frame && !this.disposed && !this.contextLost && !document.hidden) this.frame = requestAnimationFrame(this.render);
+    if (this.active && !this.frame && !this.disposed && !this.contextLost && !document.hidden) this.frame = requestAnimationFrame(this.render);
   };
   private render = (time: number) => {
     this.frame = 0;
-    if (this.disposed || this.contextLost) return;
+    if (!this.active || this.disposed || this.contextLost) return;
     if (this.playing) {
       const elapsed = this.previousTime === null ? 0 : Math.min((time - this.previousTime) / 1000, 0.1);
       const duration = ACTIONS.find(action => action.id === this.action)!.duration;
@@ -164,13 +200,20 @@ export class ShowcaseScene {
       if (time - this.lastReport > 100) { this.callbacks.onPhase(this.phase); this.lastReport = time; }
     }
     this.previousTime = time;
-    const size = Math.max(1, Math.floor(this.container.clientWidth));
-    if (this.renderer.getSize(new THREE.Vector2()).x !== size) this.renderer.setSize(size, size, false);
+    const width = Math.max(1, Math.floor(this.container.clientWidth));
+    const height = Math.max(1, Math.floor(this.container.clientHeight));
+    const size = this.renderer.getSize(new THREE.Vector2());
+    if (size.x !== width || size.y !== height) {
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(width, height, false);
+    }
     this.renderer.render(this.scene, this.camera);
     if (this.playing) this.invalidate();
   };
   dispose() {
     this.disposed = true;
+    this.backgroundImage = null;
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);

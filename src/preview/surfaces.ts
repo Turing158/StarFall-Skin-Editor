@@ -7,8 +7,21 @@ import type { Face, Model } from '../editor/skin';
 export function createSkinSurface<T extends Material>(face: Face, model: Model, material: T) {
   const { part, layer, name } = face;
   const [w, h, d] = dimensions(part, model);
-  const extra = layer === 'outer' ? part === 'head' ? 1 : 0.5 : 0;
-  const [width, height, depth] = [w + extra, h + extra, d + extra];
+  const outer = layer === 'outer';
+  const headExtra = outer && part === 'head' ? 1 : 0;
+  const bodyExtra = outer && part === 'body' ? 0.5 : 0;
+  const armHeightExtra = outer && part.endsWith('Arm') ? 0.5 : 0;
+  const armDepthExtra = outer && part.endsWith('Arm') ? 0.5 : 0;
+  const legWidthExtra = outer && part.endsWith('Leg') ? 0.25 : 0;
+  const legDepthExtra = outer && part.endsWith('Leg') ? 0.5 : 0;
+  const width = w + headExtra + bodyExtra + legWidthExtra;
+  const height = h + headExtra + bodyExtra + armHeightExtra;
+  const depth = d + headExtra + bodyExtra + armDepthExtra + legDepthExtra;
+  // Keep the outer cuboids outside shared joints instead of letting them
+  // interpenetrate at the torso, shoulders and inner legs.
+  const outerOffsetX = outer && part.endsWith('Arm') ? Math.sign(part === 'rightArm' ? -1 : 1) * 0.25
+    : outer && part.endsWith('Leg') ? Math.sign(part === 'rightLeg' ? -1 : 1) * 0.125 : 0;
+  const outerOffsetY = outer && part.endsWith('Leg') ? -0.25 : 0;
   const horizontal = name === 'left' || name === 'right' ? depth : width;
   const vertical = name === 'top' || name === 'bottom' ? depth : height;
   const geometry = new PlaneGeometry(horizontal, vertical);
@@ -20,8 +33,9 @@ export function createSkinSurface<T extends Material>(face: Face, model: Model, 
   const mesh = new Mesh(geometry, material);
   mesh.position.set(
     part === 'rightArm' ? -(4 + w / 2) : part === 'leftArm' ? 4 + w / 2 : part === 'rightLeg' ? -2 : part === 'leftLeg' ? 2 : 0,
-    part === 'head' ? 28 : part.endsWith('Leg') ? 6 : 18, 0,
+    (part === 'head' ? 28 : part.endsWith('Leg') ? 6 : 18) + outerOffsetY, 0,
   );
+  mesh.position.x += outerOffsetX;
   switch (name) {
     case 'front': mesh.position.z += depth / 2; break;
     case 'back': mesh.position.z -= depth / 2; mesh.rotation.y = Math.PI; break;

@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDownToLine, Box, Check, CheckCheck, ChevronLeft, CircleHelp,
-  Eye, EyeOff, Film, Grid2X2, Keyboard, ScrollText,
-  Maximize, Menu, Minus, MousePointer2, Pencil,
-  Plus, Redo2, RotateCcw, ShieldCheck, Undo2, X,
+  Eye, EyeOff, Film, Grid2X2, Keyboard, Lock, LockOpen, ScrollText,
+  Columns2, Menu, MousePointer2, Pencil,
+  Redo2, ShieldCheck, Undo2, X,
 } from 'lucide-react';
 import { SkinDocument } from './editor/document';
 import { Editor2D } from './editor/Editor2D';
 import type { Editor2DHandle } from './editor/Editor2D';
-import { MAX_2D_ZOOM, MIN_2D_ZOOM } from './editor/view2d';
 import { createWhiteSkin, FACE_LABELS, hexToRgba, PART_LABELS, PARTS, withColorAlpha } from './editor/skin';
 import type { ColorTool, Layer, Mode, PaletteTool, Part, PencilTool, PixelHit, ShadingTool, Tool } from './editor/skin';
 import { clampShadingOpacity, DEFAULT_SHADING_OPACITY } from './editor/shading';
@@ -21,18 +20,18 @@ import { ModelSwitch } from './components/ModelSwitch';
 import { ToolIcon } from './components/ToolIcon';
 import { PencilTools, PENCIL_TOOLS } from './components/PencilTools';
 import { BrushControls } from './components/BrushControls';
-import { clampBrushSize } from './editor/brush';
+import { clampBrushSize, DEFAULT_BRUSH } from './editor/brush';
 import { ToneTools } from './components/ToneTools';
 import { ShadingControls } from './components/ShadingControls';
 import { SymmetryControls } from './components/SymmetryControls';
 import { MirrorDialog } from './components/MirrorDialog';
-import { ShowcaseDialog } from './components/ShowcaseDialog';
+import { ShowcaseWorkbench } from './components/ShowcaseWorkbench';
 import { Modal } from './components/Modal';
 import { ChangelogDialog } from './components/ChangelogDialog';
 import { NewSkinDialog } from './components/NewSkinDialog';
 import { SkinLibrary } from './components/SkinLibrary';
 import { SkinThumbnail } from './components/SkinThumbnail';
-import { ViewSelect } from './components/ViewSelect';
+import { EditorViewControls } from './components/EditorViewControls';
 import type { ViewPreset } from './components/ViewSelect';
 import { deleteProject, loadWorkspace, readSkinFile, saveProject } from './storage/projects';
 import type { SavedSkin } from './storage/projects';
@@ -57,7 +56,7 @@ const SHORTCUTS = [
   { label: '重做', key: 'Ctrl / ⌘ + Shift + Z' },
   { label: '导出 PNG', key: 'Ctrl / ⌘ + S' },
   { label: '切换视角操作', key: 'H' },
-  { label: '切换 2D / 3D', key: '1 / 2' },
+  { label: '切换 2D / 3D / 同屏', key: '1 / 2 / 3' },
   { label: '打开快捷键表', key: '?' },
   { label: '2D 移动绘制位置 / 平移', key: '方向键' },
   { label: '2D 应用当前工具', key: '空格 / Enter' },
@@ -67,16 +66,19 @@ const COLOR_TOOL_LABELS = { pencil: '铅笔', fill: '填充', skin: '肤色', ha
 
 export default function App() {
   const [skin] = useState(() => new SkinDocument());
+  const locks = useSyncExternalStore(skin.subscribe, skin.getLocks);
   const snapshot = useSyncExternalStore(skin.subscribe, skin.getSnapshot);
   const colorLibrary = useColorLibrary();
   const rememberToolColor = colorLibrary.remember;
   useEffect(() => skin.subscribeColorUse(rememberToolColor), [skin, rememberToolColor]);
   const [ready, setReady] = useState(false);
-  const [mode, setMode] = useState<Mode>('3d');
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [mode, setMode] = useState<Mode | 'split'>('3d');
   const [tool, setTool] = useState<Tool>('pencil');
   const [pencilTool, setPencilTool] = useState<PencilTool>('pencil');
   const [pencilPanelOpen, setPencilPanelOpen] = useState(false);
   const [brushSize, setBrushSize] = useState(3);
+  const [brush, setBrush] = useState(DEFAULT_BRUSH);
   const [eraserSize, setEraserSize] = useState(1);
   const activeBrushSize = tool === 'eraser' ? eraserSize : brushSize;
   const [openPalette, setOpenPalette] = useState<PaletteTool | null>(null);
@@ -98,9 +100,24 @@ export default function App() {
   const [grid, setGrid] = useState(false);
   const [interaction, setInteraction] = useState<'draw' | 'orbit'>('draw');
   const [zoom, setZoom] = useState(6);
+  const [baseZoom, setBaseZoom] = useState(6);
+  const updateZoom = useCallback((next: number, baseline: number) => { setZoom(next); setBaseZoom(baseline); }, []);
   const [viewPreset, setViewPreset] = useState<ViewPreset>('perspective');
   const [hover, setHover] = useState<PixelHit | null>(null);
-  const [dialog, setDialog] = useState<'help' | 'new-skin' | 'changelog' | 'mirror' | 'showcase' | null>(null);
+  const hoverSource = useRef<Mode | null>(null);
+  const reportHover = useCallback((source: Mode, hit: PixelHit | null) => {
+    if (hit) {
+      const sameSource = hoverSource.current === source;
+      hoverSource.current = source;
+      setHover(current => sameSource && current?.x === hit.x && current.y === hit.y && current.face.key === hit.face.key ? current : hit);
+    } else if (hoverSource.current === source) {
+      hoverSource.current = null;
+      setHover(null);
+    }
+  }, []);
+  const hover2D = useCallback((hit: PixelHit | null) => reportHover('2d', hit), [reportHover]);
+  const hover3D = useCallback((hit: PixelHit | null) => reportHover('3d', hit), [reportHover]);
+  const [dialog, setDialog] = useState<'help' | 'new-skin' | 'changelog' | 'mirror' | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SavedSkin | null>(null);
   const [deleting, setDeleting] = useState(false);
   const dialogOpen = dialog !== null || deleteTarget !== null;
@@ -110,6 +127,7 @@ export default function App() {
   const [name, setName] = useState(snapshot.name);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [savedSkins, setSavedSkins] = useState<SavedSkin[]>([]);
+  const savedAtById = useRef(new Map<string, number>());
   const [initialId] = useState(createSkinId);
   const currentId = useRef(initialId);
   const viewer = useRef<ViewerHandle>(null);
@@ -118,9 +136,11 @@ export default function App() {
   const notify = useCallback((text: string, error = false) => setNotice({ text, error }), []);
   const captureProject = useCallback((): SavedSkin => {
     const state = skin.getSnapshot();
-    return { id: currentId.current, pixels: skin.pixels.slice(), name: state.name, model: state.model, outerLayerMode: state.outerLayerMode, savedAt: Date.now() };
+    const savedAt = savedAtById.current.get(currentId.current) ?? Date.now();
+    return { id: currentId.current, pixels: skin.pixels.slice(), name: state.name, model: state.model, outerLayerMode: state.outerLayerMode, savedAt };
   }, [skin]);
   const updateLibrary = useCallback((...projects: SavedSkin[]) => {
+    projects.forEach(project => savedAtById.current.set(project.id, project.savedAt));
     setSavedSkins(current => {
       const entries = new Map(current.map(project => [project.id, project]));
       projects.forEach(project => entries.set(project.id, project));
@@ -136,12 +156,16 @@ export default function App() {
         currentId.current = current.id;
         skin.replaceInitial(current.pixels, current.name, current.model, current.outerLayerMode);
       }
-      setSavedSkins(current ? skins : [captureProject(), ...skins]);
+      const projects = current ? skins : [captureProject(), ...skins];
+      projects.forEach(project => savedAtById.current.set(project.id, project.savedAt));
+      setSavedSkins(projects);
       setReady(true);
     }).catch(() => {
       if (cancelled) return;
       setReady(true);
-      setSavedSkins([captureProject()]);
+      const project = captureProject();
+      savedAtById.current.set(project.id, project.savedAt);
+      setSavedSkins([project]);
       setSaveState('error');
       notify('浏览器本地存储不可用，请及时导出作品。', true);
     });
@@ -189,7 +213,7 @@ export default function App() {
     setInteraction('draw');
     setOpenPalette(null);
   }, [skin]);
-  const changeMode = useCallback((next: Mode) => { skin.endStroke(); setPencilPanelOpen(false); setHover(null); setMode(next); }, [skin]);
+  const changeMode = useCallback((next: Mode | 'split') => { skin.endStroke(); skin.clearHoverPreview(); hoverSource.current = null; setPencilPanelOpen(false); setHover(null); setMode(next); }, [skin]);
   const changeColor = useCallback((next: string) => {
     skin.endStroke();
     setToolColors(current => ({ ...current, [colorTool]: next }));
@@ -225,6 +249,10 @@ export default function App() {
     const handleKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (dialogOpen || !ready || target.closest('[role="menu"]') || target.matches('input, textarea, select, [contenteditable="true"], [role="slider"], [role="combobox"]')) return;
+      if (showcaseOpen) {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); exportSkin(); }
+        return;
+      }
       if (event.ctrlKey || event.metaKey) {
         if (event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) skin.redo(); else skin.undo(); }
         else if (event.key.toLowerCase() === 'y') { event.preventDefault(); skin.redo(); }
@@ -238,12 +266,13 @@ export default function App() {
       else if (selected) { event.preventDefault(); changeTool(selected.id); }
       else if (event.key === '1') changeMode('2d');
       else if (event.key === '2') changeMode('3d');
+      else if (event.key === '3') changeMode('split');
       else if (event.key.toLowerCase() === 'h') { skin.endStroke(); setInteraction(value => value === 'draw' ? 'orbit' : 'draw'); }
       else if (event.key === '?') openHelp();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [skin, ready, dialogOpen, changeMode, changeTool, exportSkin, openHelp]);
+  }, [skin, ready, dialogOpen, showcaseOpen, changeMode, changeTool, exportSkin, openHelp]);
 
   const activateProject = (next: SavedSkin) => {
     if (!ready || next.id === currentId.current) return;
@@ -293,13 +322,21 @@ export default function App() {
       : captureProject();
     try {
       await deleteProject(deleteTarget.id, next);
+      savedAtById.current.delete(deleteTarget.id);
+      savedAtById.current.set(next.id, next.savedAt);
       if (removingCurrent) {
         currentId.current = next.id;
         skin.replaceInitial(next.pixels, next.name, next.model, next.outerLayerMode);
         setLayer('base'); setHover(null);
         setVisibleParts(allVisible); setIsolated(null); setShowLayers({ base: true, outer: true });
       }
-      setSavedSkins(current => [next, ...current.filter(project => project.id !== deleteTarget.id && project.id !== next.id)]);
+      setSavedSkins(current => {
+        const remaining = current.filter(project => project.id !== deleteTarget.id);
+        const index = remaining.findIndex(project => project.id === next.id);
+        if (index < 0) remaining.push(next);
+        else remaining[index] = next;
+        return remaining.sort((a, b) => b.savedAt - a.savedAt);
+      });
       setSaveState('saved');
       setDeleteTarget(null);
       notify(`已删除「${deleteTarget.name}」。`);
@@ -337,26 +374,27 @@ export default function App() {
     else { setVisibleParts(Object.fromEntries(PARTS.map(item => [item, item === part])) as Record<Part, boolean>); setIsolated(part); }
     setHover(null);
   };
-  const zoomBy = (direction: number) => {
-    if (mode === '3d') viewer.current?.zoom(direction > 0 ? 1.15 : 1 / 1.15);
+  const zoomBy = (direction: number, view: Mode) => {
+    if (view === '3d') viewer.current?.zoom(direction > 0 ? 1.15 : 1 / 1.15);
     else editor2d.current?.zoom(direction > 0 ? 1.15 : 1 / 1.15);
   };
-  const resetView = () => { if (mode === '3d') { viewer.current?.reset(); setViewPreset('perspective'); } else editor2d.current?.reset(); };
+  const resetView = (view: Mode) => { if (view === '3d') { viewer.current?.reset(); setViewPreset('perspective'); } else editor2d.current?.reset(); };
   const changeViewPreset = (preset: ViewPreset) => {
     setViewPreset(preset);
     if (preset === 'perspective') viewer.current?.reset();
     else viewer.current?.view(preset);
   };
   const sceneSettings = useMemo(() => ({
-    model: snapshot.model, outerLayerMode: snapshot.outerLayerMode, tool, color, shadingOpacity, brushSize: activeBrushSize, symmetry, layer, showLayers, visibleParts, grid, interaction, active: mode === '3d' && !dialogOpen,
-  }), [snapshot.model, snapshot.outerLayerMode, tool, color, shadingOpacity, activeBrushSize, symmetry, layer, showLayers, visibleParts, grid, interaction, mode, dialogOpen]);
-  const sceneCallbacks = useMemo(() => ({ onPick: picked, onHover: setHover, onOrbit: () => setViewPreset('perspective'), onError: (message: string) => notify(message, true) }), [picked, notify]);
+    model: snapshot.model, outerLayerMode: snapshot.outerLayerMode, tool, color, shadingOpacity, brushSize: activeBrushSize, brush, symmetry, layer, showLayers, visibleParts, grid, interaction, active: mode !== '2d' && !dialogOpen && !showcaseOpen,
+  }), [snapshot.model, snapshot.outerLayerMode, tool, color, shadingOpacity, activeBrushSize, brush, symmetry, layer, showLayers, visibleParts, grid, interaction, mode, dialogOpen, showcaseOpen]);
+  const sceneCallbacks = useMemo(() => ({ onPick: picked, onHover: hover3D, onOrbit: () => setViewPreset('perspective'), onError: (message: string) => notify(message, true) }), [picked, hover3D, notify]);
   const saveLabel = saveState === 'saved' ? '已保存到本地' : saveState === 'saving' ? '正在保存…' : saveState === 'error' ? '保存失败，请导出' : '正在恢复作品…';
   const selectedToolLabel = PENCIL_TOOLS.find(item => item.id === tool)?.label ?? TOOLS.find(item => item.id === tool)?.label ?? (tool === 'skin' || tool === 'hair' ? COLOR_TOOL_LABELS[tool] : tool === 'shadow' ? '阴影' : '高光');
   const currentSkin = savedSkins.find(project => project.id === currentId.current);
   const librarySkins = useMemo(() => {
     if (!libraryOpen || !ready) return savedSkins;
-    const current: SavedSkin = { id: currentId.current, pixels: skin.pixels.slice(), name: snapshot.name, model: snapshot.model, outerLayerMode: snapshot.outerLayerMode, savedAt: Date.now() };
+    const savedAt = savedSkins.find(project => project.id === currentId.current)?.savedAt ?? Date.now();
+    const current: SavedSkin = { id: currentId.current, pixels: skin.pixels.slice(), name: snapshot.name, model: snapshot.model, outerLayerMode: snapshot.outerLayerMode, savedAt };
     return savedSkins.map(project => project.id === current.id ? current : project);
   }, [libraryOpen, ready, savedSkins, snapshot, skin]);
 
@@ -387,8 +425,11 @@ export default function App() {
         <p>打造你的 Minecraft 皮肤，让每次探索都带上自己的风格。</p>
         </div>
       </section>
-      <div className={`editor-layout ${libraryOpen ? 'library-open' : ''}`} id="workspace" tabIndex={-1}>
-        <aside className="tool-rail" aria-label={libraryOpen ? '皮肤库' : '绘图工具'}>
+      <ShowcaseWorkbench skin={skin} active={showcaseOpen} suspended={dialogOpen}>{showcase => <div className={`editor-layout ${showcaseOpen ? 'showcase-mode' : ''} ${libraryOpen ? 'library-open' : ''}`} id="workspace" tabIndex={-1}>
+        <aside className="tool-rail" aria-label={showcaseOpen ? '动作工具栏' : libraryOpen ? '皮肤库' : '绘图工具'}>
+          <div className="tool-mode-stack">
+          <div className="showcase-tools mode-panel" data-active={showcaseOpen} inert={!showcaseOpen} aria-hidden={!showcaseOpen}>{showcase.actions}</div>
+          <div className="editor-tools mode-panel" data-active={!showcaseOpen} inert={showcaseOpen} aria-hidden={showcaseOpen}>
           <div className="rail-content">
             <div className="rail-library" inert={!libraryOpen} aria-hidden={!libraryOpen}>
               <SkinLibrary
@@ -425,7 +466,7 @@ export default function App() {
                   }}
                 />
                 <div className="rail-divider" />
-                <button className={`tool-button ${interaction === 'orbit' ? 'selected' : ''}`} aria-label={mode === '2d' ? '平移视图 (H)' : '旋转视角 (H)'} aria-pressed={interaction === 'orbit'} onClick={() => { skin.endStroke(); setInteraction(current => current === 'draw' ? 'orbit' : 'draw'); }} title={mode === '2d' ? '平移视图 · H' : '旋转视角 · H'}><ToolIcon name="hand" /><span>{mode === '2d' ? '平移' : '旋转'}</span><kbd>H</kbd></button>
+                <button className={`tool-button ${interaction === 'orbit' ? 'selected' : ''}`} aria-label={mode === 'split' ? '平移／旋转视图 (H)' : mode === '2d' ? '平移视图 (H)' : '旋转视角 (H)'} aria-pressed={interaction === 'orbit'} onClick={() => { skin.endStroke(); setInteraction(current => current === 'draw' ? 'orbit' : 'draw'); }} title={mode === 'split' ? '平移／旋转视图 · H' : mode === '2d' ? '平移视图 · H' : '旋转视角 · H'}><ToolIcon name="hand" /><span>{mode === 'split' ? '移动' : mode === '2d' ? '平移' : '旋转'}</span><kbd>H</kbd></button>
               </div>
             </div>
           </div>
@@ -456,35 +497,67 @@ export default function App() {
               </button>
             </div>
           </div>
+          </div>
+          </div>
         </aside>
 
-        <section className="workspace-card" aria-label="皮肤编辑工作区">
+        <section className="workspace-card" aria-label={showcaseOpen ? '动作预览工作区' : '皮肤编辑工作区'}>
           <div className="canvas-header"><div className="project-name">
             <span className="project-icon">
               {currentSkin && <SkinThumbnail portrait pixels={currentSkin.pixels} model={currentSkin.model} outerLayerMode={currentSkin.outerLayerMode} />}
             </span>
             <input aria-label="作品名称" value={name} maxLength={48} onChange={event => setName(event.target.value)} onBlur={() => { skin.rename(name); setName(skin.getSnapshot().name); }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /><Pencil size={12} className="name-pencil" /></div>
             <div className="canvas-header-actions">
-              <div className="mode-tabs" aria-label="编辑模式"><button className={mode === '2d' ? 'selected' : ''} aria-pressed={mode === '2d'} onClick={() => changeMode('2d')}><Grid2X2 size={15} /><span>2D 纹理</span></button><button className={mode === '3d' ? 'selected' : ''} aria-pressed={mode === '3d'} onClick={() => changeMode('3d')}><Box size={15} /><span>3D 模型</span></button></div>
-              <button type="button" className="button canvas-export" aria-label="导出当前皮肤" title="导出当前皮肤 PNG" onClick={exportSkin} disabled={!ready || busy}>
-                <ArrowDownToLine size={16} aria-hidden="true" /><span>导出</span>
-              </button>
+              <div className="mode-tabs mode-control" data-active={!showcaseOpen} inert={showcaseOpen} aria-hidden={showcaseOpen} aria-label="编辑模式">
+                <button className={mode === '2d' ? 'selected' : ''} aria-pressed={mode === '2d'} onClick={() => changeMode('2d')}><Grid2X2 size={15} aria-hidden="true" /><span>2D 纹理</span></button>
+                <button className={mode === '3d' ? 'selected' : ''} aria-pressed={mode === '3d'} onClick={() => changeMode('3d')}><Box size={15} aria-hidden="true" /><span>3D 模型</span></button>
+                <button className={mode === 'split' ? 'selected' : ''} aria-pressed={mode === 'split'} onClick={() => changeMode('split')} title="2D／3D 同屏与位置联动 · 3"><Columns2 size={15} aria-hidden="true" /><span>同屏</span></button>
+              </div>
+              <div className="preview-export-actions">
+                <button type="button" className={`button showcase-toggle ${showcaseOpen ? 'selected' : ''}`} aria-pressed={showcaseOpen}
+                  title={showcaseOpen ? '返回绘制编辑器' : '切换到动作预览'} disabled={!ready || busy}
+                  onClick={() => { skin.endStroke(); skin.clearHoverPreview(); setHover(null); setPencilPanelOpen(false); setOpenPalette(null); setLibraryOpen(false); setShowcaseOpen(current => !current); }}>
+                  <Film size={16} aria-hidden="true" /><span>{showcaseOpen ? '返回编辑' : '动作预览'}</span>
+                </button>
+                <div className="canvas-export-slot">
+                  {showcase.exportControl}
+                  <button type="button" className="button canvas-export mode-control" data-active={!showcaseOpen} inert={showcaseOpen} aria-hidden={showcaseOpen} aria-label="导出当前皮肤" title="导出当前皮肤 PNG" onClick={exportSkin} disabled={!ready || busy}>
+                    <ArrowDownToLine size={16} aria-hidden="true" /><span>导出</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-          <div className={`viewport ${mode === '2d' ? 'is-2d' : ''}`}>
+          <div className="canvas-mode-stack">
+          {showcase.preview}
+          <div className="editor-surface mode-panel" data-active={!showcaseOpen} inert={showcaseOpen} aria-hidden={showcaseOpen}>
+          <div className={`viewport ${mode === '2d' ? 'is-2d' : ''} ${mode === 'split' ? 'is-split' : ''}`} data-editor-mode={mode}>
             <div className="stage-top"><span className="size-badge"><span aria-hidden="true" />64 × 64 PX</span><div className="stage-actions">
-              <button type="button" className="button showcase-open" aria-haspopup="dialog" disabled={!ready || busy} onClick={() => { skin.endStroke(); skin.clearHoverPreview(); setHover(null); setPencilPanelOpen(false); setOpenPalette(null); setDialog('showcase'); }}><Film size={16} aria-hidden="true" />动作预览</button>
               <button className={`icon-button stage-button ${grid ? 'selected' : ''}`} onClick={() => setGrid(current => !current)} aria-label="显示像素网格" aria-pressed={grid} title="显示像素网格"><Grid2X2 size={18} /></button>
             </div></div>
-            {ready ? <><div className="view-layer" hidden={mode !== '3d'}><Viewer3D ref={viewer} document={skin} settings={sceneSettings} callbacks={sceneCallbacks} /></div><div className="view-layer" hidden={mode !== '2d'}><Editor2D ref={editor2d} document={skin} model={snapshot.model} outerLayerMode={snapshot.outerLayerMode} tool={tool} color={color} shadingOpacity={shadingOpacity} brushSize={activeBrushSize} symmetry={symmetry} layer={layer} showLayers={showLayers} visibleParts={visibleParts} interaction={interaction === 'orbit' ? 'pan' : 'draw'} onZoomChange={setZoom} grid={grid} active={mode === '2d' && !dialogOpen} onHover={setHover} onPick={picked} /></div></> : <div className="loading-state"><div className="loading-pixels"><i /><i /><i /></div><span>正在准备你的画布…</span></div>}
+            {ready ? <>
+              <div className="view-layer view-2d" data-visible={mode !== '3d'} inert={mode === '3d'} aria-hidden={mode === '3d'} role="group" aria-label="2D 纹理编辑">
+                <div className="split-view-label"><Grid2X2 size={14} aria-hidden="true" /><span>2D 纹理</span></div>
+                <Editor2D ref={editor2d} document={skin} model={snapshot.model} outerLayerMode={snapshot.outerLayerMode} tool={tool} color={color} shadingOpacity={shadingOpacity} brushSize={activeBrushSize} brush={brush} symmetry={symmetry} layer={layer} showLayers={showLayers} visibleParts={visibleParts} interaction={interaction === 'orbit' ? 'pan' : 'draw'} onZoomChange={updateZoom} grid={grid} active={mode !== '3d' && !dialogOpen && !showcaseOpen} linkedHit={mode === 'split' && interaction === 'draw' && !dialogOpen && !showcaseOpen && hoverSource.current === '3d' ? hover : null} onHover={hover2D} onPick={picked} />
+                <EditorViewControls mode="2d" zoom={zoom} baseZoom={baseZoom} viewPreset={viewPreset} onZoom={direction => zoomBy(direction, '2d')} onReset={() => resetView('2d')} onViewChange={changeViewPreset} />
+              </div>
+              <div className="view-layer view-3d" data-visible={mode !== '2d'} inert={mode === '2d'} aria-hidden={mode === '2d'} role="group" aria-label="3D 模型编辑">
+                <div className="split-view-label"><Box size={14} aria-hidden="true" /><span>3D 模型</span></div>
+                <Viewer3D ref={viewer} document={skin} settings={sceneSettings} callbacks={sceneCallbacks} linkedHit={mode === 'split' && interaction === 'draw' && !dialogOpen && !showcaseOpen && hoverSource.current === '2d' ? hover : null} />
+                <EditorViewControls mode="3d" zoom={zoom} viewPreset={viewPreset} onZoom={direction => zoomBy(direction, '3d')} onReset={() => resetView('3d')} onViewChange={changeViewPreset} />
+              </div>
+            </> : <div className="loading-state"><div className="loading-pixels"><i /><i /><i /></div><span>正在准备你的画布…</span></div>}
             {busy && <div className="busy-overlay" role="status">正在导入皮肤…</div>}
-            <div className="stage-bottom"><div className="axis-indicator" aria-hidden="true"><span className="axis-y">Y</span><span className="axis-z">Z</span><span className="axis-x">X</span><svg viewBox="0 0 48 48"><path d="M24 27V8m0 19L8 36m16-9 16 9" /></svg></div><div className="view-controls"><button className="icon-button" aria-label="缩小" onClick={() => zoomBy(-1)} disabled={mode === '2d' && zoom <= MIN_2D_ZOOM}><Minus size={16} /></button><button className="view-reset" onClick={resetView} title="重置视角">{mode === '3d' ? <><Maximize size={14} /><span>适应画布</span></> : `${Math.round(zoom * 100)}%`}</button><button className="icon-button" aria-label="放大" onClick={() => zoomBy(1)} disabled={mode === '2d' && zoom >= MAX_2D_ZOOM}><Plus size={16} /></button><span className="controls-divider" /><button className="icon-button" aria-label="重置视角" title="重置视角" onClick={resetView}><RotateCcw size={15} /></button></div>{mode === '3d' ? <ViewSelect value={viewPreset} onChange={changeViewPreset} /> : <span className="texture-label">PNG TEXTURE</span>}</div>
           </div>
-          <div className="canvas-status"><div className="cursor-status"><MousePointer2 size={13} /><span>{hover ? `${PART_LABELS[hover.face.part]} · ${hover.face.layer === 'base' ? '内层' : '外层'} · ${FACE_LABELS[hover.face.name]} · ${hover.x}, ${hover.y}` : `${selectedToolLabel} · ${mode === '3d' ? '点击或拖动色块进行编辑' : '方向键移动，空格绘制'}`}</span></div><span className={`save-state ${saveState}`} role="status">{saveState === 'saved' ? <CheckCheck size={14} /> : <span className="save-dot" />}{saveLabel}</span></div>
+          <div className="canvas-status"><div className="cursor-status"><MousePointer2 size={13} /><span>{hover ? `${PART_LABELS[hover.face.part]}${locks.parts[hover.face.part] ? '（已锁定）' : ''} · ${hover.face.layer === 'base' ? '内层' : '外层'} · ${FACE_LABELS[hover.face.name]} · ${hover.x}, ${hover.y}` : `${selectedToolLabel} · ${mode === 'split' ? '两侧均可绘制，悬停联动定位' : mode === '3d' ? '点击或拖动色块进行编辑' : '方向键移动，空格绘制'}`}</span></div><span className={`save-state ${saveState}`} role="status">{saveState === 'saved' ? <CheckCheck size={14} /> : <span className="save-dot" />}{saveLabel}</span></div>
+          </div>
+          </div>
         </section>
 
-        <aside className="inspector-slot" aria-label="颜色与模型设置" inert={libraryOpen} aria-hidden={libraryOpen}>
+        <aside className="inspector-slot" aria-label={showcaseOpen ? '动作与展示设置' : '颜色与模型设置'} inert={libraryOpen} aria-hidden={libraryOpen}>
           <div className="inspector">
+            <div className="showcase-inspector mode-panel" data-active={showcaseOpen} inert={!showcaseOpen} aria-hidden={!showcaseOpen}>{showcase.settings}</div>
+            <div className="editor-inspector mode-panel" data-active={!showcaseOpen} inert={showcaseOpen} aria-hidden={showcaseOpen}>
             <section className="inspector-section color-section">
               {tool === 'shadow' || tool === 'highlight' ? <ShadingControls
                 tool={tool}
@@ -499,7 +572,7 @@ export default function App() {
                 {recentColorTool && <ColorPalette color={color} recent={colorLibrary.recent[recentColorTool]}
                   storageError={colorLibrary.storageError} onSelect={next => { changeColor(next); rememberColor(next); }} />}
               </>}
-              {(tool === 'brush' || tool === 'line') && <BrushControls size={brushSize} tool={tool} onChange={size => { skin.endStroke(); setBrushSize(clampBrushSize(size)); }} />}
+              {(tool === 'brush' || tool === 'line') && <BrushControls size={brushSize} tool={tool} brush={brush} onBrushChange={next => { skin.endStroke(); skin.clearHoverPreview(); setBrush(next); }} onChange={size => { skin.endStroke(); setBrushSize(clampBrushSize(size)); }} />}
             </section>
             <section className="inspector-section layer-section">
               <div className="section-heading"><h2><ToolIcon name="layers" />图层</h2></div>
@@ -514,30 +587,47 @@ export default function App() {
                   </button>
                 </div>)}
               </div>
+              <button type="button" className="button button-secondary alpha-lock" aria-pressed={locks.transparency}
+                title="只修改已有颜色，保留每个像素的透明度" onClick={() => skin.toggleLock('transparency')}>
+                {locks.transparency ? <Lock size={14} /> : <LockOpen size={14} />}锁定透明区域
+              </button>
             </section>
             <section className="inspector-section model-section">
               <div className="section-heading"><h2><ToolIcon name="model" />模型</h2><ModelSwitch model={snapshot.model} onChange={model => skin.setModel(model)} /></div>
               <div className="parts-heading"><span>身体部位</span>{isolated ? <button className="text-button" onClick={() => { setIsolated(null); setVisibleParts(allVisible); }}>显示全部</button> : <span>点选隔离</span>}</div>
-              <div className="parts-grid">{PARTS.map(part => <div className={`part-item ${isolated === part ? 'isolated' : ''} ${!visibleParts[part] ? 'part-hidden' : ''}`} key={part}><button className="part-label" onClick={() => isolatePart(part)} aria-label={`隔离${PART_LABELS[part]}`} aria-pressed={isolated === part}>{PART_LABELS[part]}</button><button className="part-eye" onClick={() => togglePart(part)} aria-label={`${visibleParts[part] ? '隐藏' : '显示'}${PART_LABELS[part]}`} aria-pressed={visibleParts[part]}>{visibleParts[part] ? <Eye size={13} /> : <EyeOff size={13} />}</button></div>)}</div>
+              <div className="parts-grid">{PARTS.map(part => {
+                const locked = !!locks.parts[part];
+                const label = PART_LABELS[part];
+                return <div className={`part-item ${isolated === part ? 'isolated' : ''} ${!visibleParts[part] ? 'part-hidden' : ''}`} key={part}>
+                  <button className="part-label" onClick={() => isolatePart(part)} aria-label={`隔离${label}`} aria-pressed={isolated === part}>{label}</button>
+                  <button className="part-lock" onClick={() => skin.toggleLock(part)} aria-label={`锁定${label}`}
+                    aria-pressed={locked} title={`${locked ? '解锁' : '锁定'}${label}`}>
+                    {locked ? <Lock size={14} /> : <LockOpen size={14} />}
+                  </button>
+                  <button className="part-eye" onClick={() => togglePart(part)} aria-label={`${visibleParts[part] ? '隐藏' : '显示'}${label}`} aria-pressed={visibleParts[part]}>
+                    {visibleParts[part] ? <Eye size={14} /> : <EyeOff size={14} />}
+                  </button>
+                </div>;
+              })}</div>
               <SymmetryControls enabled={symmetryEnabled} disabled={!ready || busy} onToggle={() => {
                 skin.endStroke(); skin.clearHoverPreview(); setSymmetryEnabled(current => !current);
               }} onMirror={() => { skin.endStroke(); skin.clearHoverPreview(); setOpenPalette(null); setDialog('mirror'); }} />
             </section>
+            </div>
           </div>
         </aside>
-      </div>
+      </div>}</ShowcaseWorkbench>
     </main>
     <footer className="app-footer"><span>SFSE <span className="footer-dot">·</span> StarFall Skin Editor</span><span>100% 本地编辑 <ShieldCheck size={13} /></span></footer>
 
     {notice && <div className={`toast ${notice.error ? 'toast-error' : ''}`} role={notice.error ? 'alert' : 'status'}>{notice.error ? <CircleHelp size={17} /> : <Check size={17} />}<span>{notice.text}</span><button className="icon-button" aria-label="关闭提示" onClick={() => setNotice(null)}><X size={15} /></button></div>}
     {dialog === 'new-skin' && <NewSkinDialog onClose={closeDialog} onCreate={createSkin} />}
     {dialog === 'changelog' && <ChangelogDialog onClose={closeDialog} />}
-    {dialog === 'showcase' && <ShowcaseDialog skin={skin} onClose={closeDialog} />}
-    {dialog === 'mirror' && <MirrorDialog initialPart={isolated ?? 'rightArm'} layer={layer} outerLayerMode={snapshot.outerLayerMode}
+    {dialog === 'mirror' && <MirrorDialog locks={locks} initialPart={isolated ?? 'rightArm'} layer={layer} outerLayerMode={snapshot.outerLayerMode}
       onClose={closeDialog} onApply={(part, scope) => {
         const changed = skin.mirrorPart(part, scope);
         closeDialog(); setHover(null);
-        notify(changed ? '部位镜像已完成，可撤销。' : '镜像前后相同，没有修改像素。');
+        notify(changed ? '部位镜像已完成，可撤销。' : '没有可修改的像素。');
       }} />}
     {deleteTarget && <Modal title="删除皮肤" onClose={() => { if (!deleting) setDeleteTarget(null); }}>
       <div className="delete-skin-content">

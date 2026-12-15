@@ -225,13 +225,16 @@ test('part mirror dialog copies both slim arm layers and restores them in one un
   const opener = page.getByRole('button', { name: '部位镜像…', exact: true });
   await opener.click();
   const dialog = page.getByRole('dialog', { name: '部位镜像', exact: true });
-  await dialog.getByLabel('来源部位').selectOption('rightArm');
-  await dialog.getByLabel('镜像范围').selectOption('both');
+  await dialog.getByRole('combobox', { name: '来源部位' }).click();
+  await dialog.getByRole('option', { name: '右臂', exact: true }).click();
+  await dialog.getByRole('combobox', { name: '镜像范围' }).click();
+  await dialog.getByRole('option', { name: '内层与外层', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(opener).toBeFocused();
   expect(await storedPixel(page, 38, 52)).toEqual(base);
   await opener.click();
-  await dialog.getByLabel('镜像范围').selectOption('both');
+  await dialog.getByRole('combobox', { name: '镜像范围' }).click();
+  await dialog.getByRole('option', { name: '内层与外层', exact: true }).click();
   await dialog.getByRole('button', { name: '镜像复制', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(() => storedPixel(page, 38, 52)).toEqual([250, 18, 103, 255]);
@@ -766,6 +769,8 @@ test('2D zoom and pan preserve pixels and keep translated painting accurate', as
     return { x: rect.x + rect.width / 2 - viewport.x - viewport.width / 2, y: rect.y + rect.height / 2 - viewport.y - viewport.height / 2 };
   });
   const original = await storedPixel(page, 11, 11);
+  const percentage = page.getByRole('group', { name: '2D 视图控制', exact: true }).locator('.view-reset');
+  await expect(percentage).toHaveText('100%');
   const initialZoom = await zoom();
   const bounds = (await canvas.boundingBox())!;
   const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
@@ -773,12 +778,15 @@ test('2D zoom and pan preserve pixels and keep translated painting accurate', as
   const pageScroll = await page.evaluate(() => window.scrollY);
   await page.mouse.wheel(0, -200);
   await expect.poll(zoom).toBeCloseTo(initialZoom / Math.pow(0.95, 2), 2);
+  await expect(percentage).toHaveText('111%');
   expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
   const wheelZoom = await zoom();
   await page.getByRole('button', { name: '放大', exact: true }).click();
   await expect.poll(zoom).toBeCloseTo(wheelZoom * 1.15, 2);
+  await expect(percentage).toHaveText('127%');
   await page.getByRole('button', { name: '缩小', exact: true }).click();
   await expect.poll(zoom).toBeCloseTo(wheelZoom, 2);
+  await expect(percentage).toHaveText('111%');
 
   await page.mouse.move(center.x, center.y);
   await page.mouse.down({ button: 'right' });
@@ -806,6 +814,7 @@ test('2D zoom and pan preserve pixels and keep translated painting accurate', as
   await page.getByRole('button', { name: '重置视角', exact: true }).click();
   await expect.poll(offset).toEqual({ x: 0, y: 0 });
   await expect.poll(zoom).toBeCloseTo(initialZoom);
+  await expect(percentage).toHaveText('100%');
   await page.getByRole('button', { name: '平移视图 (H)', exact: true }).click();
   await page.mouse.move(center.x, center.y);
   await page.mouse.down();
@@ -870,7 +879,10 @@ test('skin list expands the rail and switches saved/imported skins without losin
   await expect(list.getByRole('button', { name: /^选择皮肤：/ })).toHaveCount(2);
   const original = list.getByRole('button', { name: '选择皮肤：保留的作品', exact: true });
   const imported = list.getByRole('button', { name: '选择皮肤：蓝色皮肤', exact: true });
+  const listOrder = () => list.locator('.skin-choice').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
+  const originalOrder = await listOrder();
   await original.click();
+  await expect.poll(listOrder).toEqual(originalOrder);
   await expect(page.getByLabel('作品名称', { exact: true })).toHaveValue('保留的作品');
   await expect.poll(() => storedPixel(page, 11, 11)).toEqual([171, 18, 205, 255]);
   await expect.poll(() => avatarPixel(page)).toEqual([171, 18, 205, 255]);
@@ -878,8 +890,10 @@ test('skin list expands the rail and switches saved/imported skins without losin
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
   await menu.click();
   await imported.click();
+  await expect.poll(listOrder).toEqual(originalOrder);
   await original.click();
   await imported.click();
+  await expect.poll(listOrder).toEqual(originalOrder);
   await expect(imported).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => storedPixel(page, 11, 11)).toEqual([35, 90, 210, 255]);
   await expect.poll(() => storedPixel(page, 63, 63)).toEqual([0, 0, 0, 0]);
@@ -898,6 +912,7 @@ test('skin list expands the rail and switches saved/imported skins without losin
   await expect(page.getByRole('switch', { name: '手臂模型：标准 / 纤细', exact: true })).toBeChecked();
   await menu.click();
   await expect(list.getByRole('button', { name: /^选择皮肤：/ })).toHaveCount(2);
+  await expect.poll(listOrder).toEqual(originalOrder);
   await page.getByRole('button', { name: '3D 模型', exact: true }).click();
   await page.screenshot({ path: 'artifacts/skin-library-desktop.png', fullPage: true });
   expect(errors).toEqual([]);
@@ -934,6 +949,24 @@ async function seedContextMenuSkins(page: Page) {
   await waitForSaved(page);
   await page.getByRole('button', { name: '皮肤列表', exact: true }).click();
 }
+
+test('selecting a skin preserves library order through autosave and reload', async ({ page }) => {
+  await seedContextMenuSkins(page);
+  const list = page.getByRole('region', { name: '已保存和导入的皮肤', exact: true });
+  const order = () => list.locator('.skin-choice').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
+  const originalOrder = await order();
+  const selected = list.getByRole('button', { name: '选择皮肤：白色皮肤', exact: true });
+  await selected.click();
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(order).toEqual(originalOrder);
+  await expect(page.locator('.save-state')).toHaveText('正在保存…');
+  await waitForSaved(page);
+  await page.reload();
+  await waitForSaved(page);
+  await page.getByRole('button', { name: '皮肤列表', exact: true }).click();
+  await expect.poll(order).toEqual(originalOrder);
+  await expect(list.getByRole('button', { name: '选择皮肤：白色皮肤', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
 
 test('skin context menu supports keyboard navigation and exports or edits its target', async ({ page }) => {
   await seedContextMenuSkins(page);
@@ -1113,9 +1146,13 @@ test('skin deletion handles cancellation, failed storage, current and last entri
   await page.getByLabel('作品名称', { exact: true }).fill('刚修改的作品');
   await page.getByLabel('作品名称', { exact: true }).press('Enter');
   await openDelete('刚修改的作品');
+  const list = page.getByRole('region', { name: '已保存和导入的皮肤', exact: true });
+  const names = () => list.locator('.skin-choice strong').evaluateAll(labels => labels.map(label => label.textContent));
+  const beforeCurrentDelete = await names();
   await confirm.getByRole('button', { name: '删除', exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(choice('白色皮肤')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(names).toEqual(beforeCurrentDelete.filter(name => name !== '刚修改的作品'));
   await page.reload();
   await waitForSaved(page);
   await page.getByRole('button', { name: '皮肤列表', exact: true }).click();
@@ -1505,6 +1542,8 @@ for (const mode of ['2d', '3d'] as const) {
     let point: { x: number; y: number };
     if (mode === '3d') point = await frontHeadPixel(page, 3, 3);
     else {
+      // The texture moves until the outgoing 3D pane finishes collapsing.
+      await expect(page.getByTestId('canvas-3d')).toBeHidden();
       const bounds = (await texture.boundingBox())!;
       point = { x: bounds.x + 11.5 / 64 * bounds.width, y: bounds.y + 11.5 / 64 * bounds.height };
     }
@@ -1532,3 +1571,24 @@ for (const mode of ['2d', '3d'] as const) {
     await page.locator('.color-section').screenshot({ path: `artifacts/eraser-size-${mode}.png` });
   });
 }
+
+test('edit locks protect the visible head across views and block painting empty overlay pixels', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await color(page, '#FA1267');
+  await button('锁定头部').click();
+  const point = await frontHeadPixel(page, 1, 3);
+  await page.mouse.move(point.x, point.y);
+  await expect(page.locator('.cursor-status')).toContainText('头部（已锁定）');
+  await page.mouse.click(point.x, point.y);
+  await button('2D 纹理').click();
+  await click2D(page, 9, 11);
+  await expect(button('撤销')).toBeDisabled();
+  await button('锁定头部').click();
+  await button('锁定透明区域').click();
+  await button('外层').click();
+  await click2D(page, 41, 11);
+  await expect(button('撤销')).toBeDisabled();
+  await button('锁定透明区域').click();
+  await click2D(page, 41, 11);
+  await expect.poll(() => storedPixel(page, 41, 11)).toEqual([250, 18, 103, 255]);
+});

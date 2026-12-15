@@ -5,7 +5,8 @@ import { createSkinSurface } from './surfaces';
 import { createDisplayBlock } from './displayBlock';
 import type { Face, Layer, Model, OuterLayerMode, Part, PixelHit, Tool } from '../editor/skin';
 import type { SkinDocument } from '../editor/document';
-import { brushBounds, toolSize } from '../editor/brush';
+import { brushBounds, brushOutline, toolSize } from '../editor/brush';
+import type { BrushSettings, BrushType } from '../editor/brush';
 import type { SymmetryOptions } from '../editor/symmetry';
 
 export interface SceneSettings {
@@ -18,6 +19,7 @@ export interface SceneSettings {
   color: string;
   shadingOpacity: number;
   brushSize: number;
+  brush?: BrushSettings;
   symmetry?: SymmetryOptions;
   grid: boolean;
   interaction: 'draw' | 'orbit';
@@ -41,7 +43,8 @@ export class SkinScene {
   private body = new THREE.Group();
   private displayBlock = createDisplayBlock();
   private surfaces: Surface[] = [];
-  private highlight: THREE.LineLoop;
+  private highlight: THREE.LineSegments;
+  private highlightKey = '';
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private renderSize = new THREE.Vector2();
@@ -57,6 +60,7 @@ export class SkinScene {
   private disposed = false;
   private hoverKey = '';
   private hoverPoint: { x: number; y: number } | null = null;
+  private linkedHit: PixelHit | null = null;
 
   constructor(
     private container: HTMLElement,
@@ -100,9 +104,11 @@ export class SkinScene {
     this.scene.add(this.body, this.displayBlock);
     const outline = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(-0.5, -0.5, 0), new THREE.Vector3(0.5, -0.5, 0),
+      new THREE.Vector3(0.5, -0.5, 0), new THREE.Vector3(0.5, 0.5, 0),
       new THREE.Vector3(0.5, 0.5, 0), new THREE.Vector3(-0.5, 0.5, 0),
+      new THREE.Vector3(-0.5, 0.5, 0), new THREE.Vector3(-0.5, -0.5, 0),
     ]);
-    this.highlight = new THREE.LineLoop(outline, new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false }));
+    this.highlight = new THREE.LineSegments(outline, new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false }));
     this.highlight.renderOrder = 100;
     this.highlight.visible = false;
     this.scene.add(this.highlight);
@@ -165,7 +171,7 @@ export class SkinScene {
   update(settings: SceneSettings) {
     this.document.clearHoverPreview('3d');
     const rebuild = settings.model !== this.settings.model || settings.outerLayerMode !== this.settings.outerLayerMode;
-    if (settings.layer !== this.settings.layer || settings.tool !== this.settings.tool || settings.shadingOpacity !== this.settings.shadingOpacity || settings.brushSize !== this.settings.brushSize || settings.symmetry !== this.settings.symmetry || settings.color !== this.settings.color || settings.visibleParts !== this.settings.visibleParts || settings.showLayers !== this.settings.showLayers || settings.active !== this.settings.active || settings.interaction !== this.settings.interaction) this.finish();
+    if (settings.layer !== this.settings.layer || settings.tool !== this.settings.tool || settings.shadingOpacity !== this.settings.shadingOpacity || settings.brushSize !== this.settings.brushSize || settings.brush !== this.settings.brush || settings.symmetry !== this.settings.symmetry || settings.color !== this.settings.color || settings.visibleParts !== this.settings.visibleParts || settings.showLayers !== this.settings.showLayers || settings.active !== this.settings.active || settings.interaction !== this.settings.interaction) this.finish();
     this.settings = settings;
     if (rebuild) { this.finish(); this.buildModel(); }
     this.controls.mouseButtons.LEFT = settings.interaction === 'orbit' ? THREE.MOUSE.ROTATE : undefined as unknown as THREE.MOUSE;
@@ -175,10 +181,62 @@ export class SkinScene {
       grid.visible = settings.grid && face.layer === settings.layer;
     }
     this.highlight.visible = false;
-    if (!settings.active || settings.interaction !== 'draw') this.hoverPoint = null;
+    if (!settings.active || settings.interaction !== 'draw') {
+      this.hoverPoint = null;
+      this.callbacks.onHover(null);
+    }
     this.hoverKey = '';
     this.renderer.domElement.style.cursor = settings.interaction === 'orbit' ? 'grab' : 'crosshair';
+    this.updateLinkedHighlight();
     this.invalidate();
+  }
+
+  setLinkedHit(hit: PixelHit | null) {
+    this.linkedHit = hit;
+    if (hit) {
+      // Keyboard navigation can take over while the mouse still rests on 3D.
+      // Stop re-picking that stale pointer and let the originating view own preview.
+      this.hoverPoint = null;
+      this.hoverKey = '';
+      this.document.clearHoverPreview('3d');
+    }
+    this.updateLinkedHighlight();
+    this.invalidate();
+  }
+
+  private updateLinkedHighlight() {
+    const hit = this.linkedHit;
+    const surface = hit && this.settings.active && this.settings.interaction === 'draw' && hit.face.layer === this.settings.layer
+      ? this.surfaces.find(surface => surface.face.key === hit.face.key && surface.mesh.visible) : null;
+    const canvas = this.renderer.domElement;
+    if (surface && hit) {
+      this.positionHighlight(surface.mesh, hit, 1);
+      (this.highlight.material as THREE.LineBasicMaterial).color.set(0xffe19d);
+      this.highlight.visible = true;
+      canvas.setAttribute('aria-description', `关联像素：${hit.x}, ${hit.y}`);
+    } else {
+      canvas.removeAttribute('aria-description');
+      if (!this.hoverPoint) this.highlight.visible = false;
+    }
+  }
+
+  private positionHighlight(mesh: THREE.Mesh<THREE.PlaneGeometry>, hit: PixelHit, size: number, type: BrushType = 'square') {
+    const { width, height } = mesh.geometry.parameters;
+    const bounds = brushBounds(hit, size);
+    const key = `${hit.face.key}:${hit.x}:${hit.y}:${size}:${type}`;
+    if (key !== this.highlightKey) {
+      const point = (x: number, y: number) => new THREE.Vector3((x - bounds.x) / bounds.width - 0.5,
+        (0.5 - (y - bounds.y) / bounds.height) * (hit.face.name === 'bottom' ? -1 : 1), 0);
+      const points = brushOutline(hit, size, type).flatMap(([x1, y1, x2, y2]) => [point(x1, y1), point(x2, y2)]);
+      this.highlight.geometry.dispose();
+      this.highlight.geometry = new THREE.BufferGeometry().setFromPoints(points);
+      this.highlightKey = key;
+    }
+    const x = ((bounds.x - hit.face.x + bounds.width / 2) / hit.face.width - 0.5) * width;
+    const rawY = (0.5 - (bounds.y - hit.face.y + bounds.height / 2) / hit.face.height) * height;
+    this.highlight.position.copy(mesh.localToWorld(new THREE.Vector3(x, hit.face.name === 'bottom' ? -rawY : rawY, 0.025)));
+    this.highlight.quaternion.copy(mesh.quaternion);
+    this.highlight.scale.set(bounds.width * width / hit.face.width, bounds.height * height / hit.face.height, 1);
   }
 
   private pick(clientX: number, clientY: number) {
@@ -210,16 +268,11 @@ export class SkinScene {
     }
     this.highlight.visible = !!result && this.settings.interaction === 'draw' && (this.pointers.size === 0 || this.drawing);
     const idle = this.settings.active && this.settings.interaction === 'draw' && !this.drawing && !this.pendingTouch && this.pointers.size === 0;
-    this.document.previewHover('3d', idle ? result?.hit ?? null : null, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize, this.settings.symmetry);
+    this.document.previewHover('3d', idle ? result?.hit ?? null : null, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize, this.settings.symmetry, this.settings.brush);
     if (result) {
       const { mesh, hit } = result;
-      const { width, height } = mesh.geometry.parameters;
-      const bounds = brushBounds(hit, toolSize(this.settings.tool, this.settings.brushSize));
-      const x = ((bounds.x - hit.face.x + bounds.width / 2) / hit.face.width - 0.5) * width;
-      const rawY = (0.5 - (bounds.y - hit.face.y + bounds.height / 2) / hit.face.height) * height;
-      this.highlight.position.copy(mesh.localToWorld(new THREE.Vector3(x, hit.face.name === 'bottom' ? -rawY : rawY, 0.025)));
-      this.highlight.quaternion.copy(mesh.quaternion);
-      this.highlight.scale.set(bounds.width * width / hit.face.width, bounds.height * height / hit.face.height, 1);
+      this.positionHighlight(mesh, hit, toolSize(this.settings.tool, this.settings.brushSize), this.settings.tool === 'brush' ? this.settings.brush?.type : 'square');
+      (this.highlight.material as THREE.LineBasicMaterial).color.set(0xffffff);
     }
     this.dirty = true;
     return result?.hit ?? null;
@@ -227,7 +280,7 @@ export class SkinScene {
 
   private drawAt(clientX: number, clientY: number) {
     const hit = this.hover(clientX, clientY);
-    const color = this.document.paint(hit, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize, this.settings.symmetry);
+    const color = this.document.paint(hit, this.settings.tool, this.settings.color, this.settings.shadingOpacity, this.settings.brushSize, this.settings.symmetry, this.settings.brush);
     if (color) this.callbacks.onPick(color);
   }
   private onDown = (event: PointerEvent) => {

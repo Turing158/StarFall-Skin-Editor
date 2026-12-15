@@ -6,7 +6,7 @@ import { ToolIcon } from './ToolIcon';
 
 export const PENCIL_TOOLS = [
   { id: 'pencil', label: '铅笔', hint: '单像素绘制', key: 'B' },
-  { id: 'brush', label: '笔刷', hint: '方形笔刷，自由绘制', key: 'Shift + B' },
+  { id: 'brush', label: '笔刷', hint: '多种笔刷，自由绘制', key: 'Shift + B' },
   { id: 'line', label: '直线', hint: '拖动预览，松开落笔', key: 'L' },
 ] as const;
 

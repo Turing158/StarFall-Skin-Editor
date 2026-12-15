@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MeshBasicMaterial, Raycaster, Vector3 } from 'three';
 import { allFaces, uvToPixel } from '../editor/skin';
-import type { FaceName, Model, Part } from '../editor/skin';
+import type { Face, FaceName, Model, Part } from '../editor/skin';
 import { createSkinSurface } from './surfaces';
 import { mirroredFace, mirroredPixel } from '../editor/symmetry';
 
@@ -72,12 +72,19 @@ describe('model-space ray picking against the Minecraft atlas', () => {
         const n = new Vector3().fromArray(normal);
         const r = new Vector3().fromArray(right);
         const b = new Vector3().fromArray(down);
-        const extra = face.layer === 'outer' ? head ? 1 : 0.5 : 0;
-        const extent = new Vector3(w + extra, h + extra, d + extra);
+        const outer = face.layer === 'outer';
+        const widthExtra = outer ? head ? 1 : leg ? 0.25 : arm ? 0 : 0.5 : 0;
+        const heightExtra = outer ? head ? 1 : leg ? 0 : 0.5 : 0;
+        const depthExtra = outer ? head ? 1 : 0.5 : 0;
+        const extent = new Vector3(w + widthExtra, h + heightExtra, d + depthExtra);
         const radius = (direction: Vector3) => Math.abs(direction.dot(extent)) / 2;
-        const centerX = face.part === 'rightArm' ? -4 - w / 2 : face.part === 'leftArm' ? 4 + w / 2 : face.part === 'rightLeg' ? -2 : face.part === 'leftLeg' ? 2 : 0;
-        const center = new Vector3(centerX, head ? 28 : leg ? 6 : 18, 0).addScaledVector(n, radius(n));
-        for (const [px, py] of [[0.02, 0.02], [width - 0.02, 0.02], [0.02, height - 0.02], [width - 0.02, height - 0.02], [1.5, 1.5]]) {
+        const centerX = face.part === 'rightArm' ? -4 - w / 2 : face.part === 'leftArm' ? 4 + w / 2
+          : face.part === 'rightLeg' ? -2 : face.part === 'leftLeg' ? 2 : 0;
+        const outerOffsetX = face.layer === 'outer' && arm ? Math.sign(centerX) * 0.25
+          : face.layer === 'outer' && leg ? Math.sign(centerX) * 0.125 : 0;
+        const outerOffsetY = face.layer === 'outer' && leg ? -0.25 : 0;
+        const center = new Vector3(centerX + outerOffsetX, (head ? 28 : leg ? 6 : 18) + outerOffsetY, 0).addScaledVector(n, radius(n));
+        for (const [px, py] of [[0.1, 0.1], [width - 0.1, 0.1], [0.1, height - 0.1], [width - 0.1, height - 0.1], [1.5, 1.5]]) {
           const point = center.clone().addScaledVector(r, (px / width - 0.5) * 2 * radius(r)).addScaledVector(b, (py / height - 0.5) * 2 * radius(b));
           const ray = new Raycaster(point.clone().addScaledVector(n, 5), n.clone().negate());
           const intersection = ray.intersectObject(mesh, false)[0];
@@ -87,6 +94,31 @@ describe('model-space ray picking against the Minecraft atlas', () => {
         }
         mesh.geometry.dispose();
       }
+      material.dispose();
+    });
+
+    it(`${model}: outer shoulder, waist and leg seams meet without overlapping`, () => {
+      const material = new MeshBasicMaterial();
+      const surface = (part: Face['part'], name: Face['name']) => createSkinSurface(
+        allFaces(model).find(face => face.part === part && face.layer === 'outer' && face.name === name)!, model, material,
+      );
+      const rightArm = surface('rightArm', 'front');
+      const leftArm = surface('leftArm', 'front');
+      const bodyFront = surface('body', 'front');
+      rightArm.updateMatrixWorld(true); leftArm.updateMatrixWorld(true); bodyFront.updateMatrixWorld(true);
+      expect(rightArm.position.x + rightArm.geometry.parameters.width / 2).toBeCloseTo(bodyFront.position.x - bodyFront.geometry.parameters.width / 2);
+      expect(leftArm.position.x - leftArm.geometry.parameters.width / 2).toBeCloseTo(bodyFront.position.x + bodyFront.geometry.parameters.width / 2);
+
+      const bodyBottom = surface('body', 'bottom');
+      const rightLeg = surface('rightLeg', 'front');
+      const leftLeg = surface('leftLeg', 'front');
+      bodyBottom.updateMatrixWorld(true); rightLeg.updateMatrixWorld(true); leftLeg.updateMatrixWorld(true);
+      expect(rightLeg.position.y + rightLeg.geometry.parameters.height / 2).toBeCloseTo(bodyBottom.position.y);
+      expect(leftLeg.position.y + leftLeg.geometry.parameters.height / 2).toBeCloseTo(bodyBottom.position.y);
+      const legGap = leftLeg.position.x - leftLeg.geometry.parameters.width / 2 -
+        (rightLeg.position.x + rightLeg.geometry.parameters.width / 2);
+      expect(legGap).toBeCloseTo(0);
+      for (const mesh of [rightArm, leftArm, bodyFront, bodyBottom, rightLeg, leftLeg]) mesh.geometry.dispose();
       material.dispose();
     });
   }

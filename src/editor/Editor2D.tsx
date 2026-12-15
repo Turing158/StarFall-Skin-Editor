@@ -5,7 +5,8 @@ import { allFaces, faceAt, SIZE } from './skin';
 import type { Layer, Model, OuterLayerMode, Part, PixelHit, Tool } from './skin';
 import { clampZoom, fitTextureZoom, pinchView, screenToTexture, wheelZoomFactor } from './view2d';
 import type { Pinch2D, Point2D, View2D } from './view2d';
-import { brushBounds, toolSize } from './brush';
+import { brushBounds, brushOutline, toolSize } from './brush';
+import type { BrushSettings } from './brush';
 import type { SymmetryOptions } from './symmetry';
 
 export interface Editor2DHandle {
@@ -21,6 +22,7 @@ interface Props {
   color: string;
   shadingOpacity: number;
   brushSize: number;
+  brush?: BrushSettings;
   symmetry?: SymmetryOptions;
   layer: Layer;
   visibleParts: Record<Part, boolean>;
@@ -28,7 +30,8 @@ interface Props {
   grid: boolean;
   interaction: 'draw' | 'pan';
   active: boolean;
-  onZoomChange: (zoom: number) => void;
+  linkedHit?: PixelHit | null;
+  onZoomChange: (zoom: number, baseZoom: number) => void;
   onPick: (color: string) => void;
   onHover: (hit: PixelHit | null) => void;
 }
@@ -38,8 +41,10 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<View2D>({ zoom: 6, offset: { x: 0, y: 0 } });
+  const [baseZoom, setBaseZoom] = useState(6);
   const viewRef = useRef(view);
   const initialized = useRef(false);
+  const fitting = useRef(true);
   const latest = useRef(props);
   latest.current = props;
   const drawing = useRef<number | null>(null);
@@ -62,7 +67,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
   const previewHover = useCallback((hit: PixelHit | null) => {
     const current = latest.current;
     const idle = current.active && current.interaction === 'draw' && drawing.current === null && !pendingTouch.current && !gesture.current && !multiTouch.current && !keyboardLine.current;
-    skin.previewHover('2d', idle ? hit : null, current.tool, current.color, current.shadingOpacity, current.brushSize, current.symmetry);
+    skin.previewHover('2d', idle ? hit : null, current.tool, current.color, current.shadingOpacity, current.brushSize, current.symmetry, current.brush);
   }, [skin]);
   const finishPaint = useCallback(() => {
     drawing.current = null;
@@ -83,6 +88,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
     clearHover();
   }, [finishPaint, clearHover]);
   const applyView = useCallback((next: View2D) => {
+    fitting.current = false;
     const clamped = { ...next, zoom: clampZoom(next.zoom) };
     viewRef.current = clamped;
     setView(clamped);
@@ -100,14 +106,17 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
       return;
     }
     initialized.current = true;
-    applyView({ zoom: fitTextureZoom(element.clientWidth, element.clientHeight), offset: { x: 0, y: 0 } });
+    const fittedZoom = fitTextureZoom(element.clientWidth, element.clientHeight);
+    setBaseZoom(fittedZoom);
+    applyView({ zoom: fittedZoom, offset: { x: 0, y: 0 } });
+    fitting.current = true;
   }, [cancelInteraction, applyView]);
   useImperativeHandle(ref, () => ({ reset, zoom: zoomBy }), [reset, zoomBy]);
-  useEffect(() => { onZoomChange(view.zoom); }, [onZoomChange, view.zoom]);
+  useEffect(() => { onZoomChange(view.zoom, baseZoom); }, [onZoomChange, view.zoom, baseZoom]);
   useEffect(() => {
     const element = container.current!;
     const observer = new ResizeObserver(() => {
-      if (!initialized.current && element.clientWidth && element.clientHeight) reset();
+      if ((!initialized.current || fitting.current) && element.clientWidth && element.clientHeight) reset();
     });
     observer.observe(element);
     const wheel = (event: WheelEvent) => {
@@ -152,10 +161,25 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
           if (face.layer === layer && visibleParts[face.part] && showLayers[face.layer]) context.strokeRect(face.x * scale + 0.5, face.y * scale + 0.5, face.width * scale, face.height * scale);
         }
       }
-      const hit = hover.current;
+      const linked = latest.current.linkedHit;
+      const hit = linked ?? hover.current;
       if (hit) {
-        const bounds = brushBounds(hit, toolSize(latest.current.tool, latest.current.brushSize));
-        context.strokeStyle = '#ffffff';
+        const current = latest.current;
+        const size = linked ? 1 : toolSize(current.tool, current.brushSize);
+        const type = !linked && current.tool === 'brush' ? current.brush?.type : 'square';
+        const bounds = brushBounds(hit, size);
+        if (type === 'circle' || type === 'dither') {
+          const outline = brushOutline(hit, size, type);
+          context.beginPath();
+          for (const [x1, y1, x2, y2] of outline) {
+            context.moveTo(x1 * scale, y1 * scale);
+            context.lineTo(x2 * scale, y2 * scale);
+          }
+          context.strokeStyle = '#36454f'; context.lineWidth = 3; context.stroke();
+          context.strokeStyle = '#ffffff'; context.lineWidth = 1; context.stroke();
+          return;
+        }
+        context.strokeStyle = linked ? '#ffe19d' : '#ffffff';
         context.lineWidth = 2;
         context.strokeRect(bounds.x * scale + 1, bounds.y * scale + 1, bounds.width * scale - 2, bounds.height * scale - 2);
         context.strokeStyle = '#36454f';
@@ -169,6 +193,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
     const unsubscribe = skin.subscribe(scheduleDraw);
     return () => { unsubscribe(); cancelAnimationFrame(frame); };
   }, [skin, model, outerLayerMode, layer, visibleParts, showLayers, grid, view.zoom]);
+  useEffect(() => { drawRef.current(); }, [props.linkedHit]);
   useEffect(() => {
     const blur = () => { hoverPoint.current = null; cancelInteraction(); };
     const escape = (event: globalThis.KeyboardEvent) => {
@@ -203,9 +228,9 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
     cancelInteraction();
     if (!active || interaction !== 'draw') hoverPoint.current = null;
     if (hoverPoint.current) locate(hoverPoint.current);
-  }, [active, interaction, props.tool, props.color, props.shadingOpacity, props.brushSize, props.symmetry, layer, model, outerLayerMode, visibleParts, showLayers, cancelInteraction, locate]);
+  }, [active, interaction, props.tool, props.color, props.shadingOpacity, props.brushSize, props.brush, props.symmetry, layer, model, outerLayerMode, visibleParts, showLayers, cancelInteraction, locate]);
   const paint = (hit: PixelHit | null) => {
-    const picked = skin.paint(hit, props.tool, props.color, props.shadingOpacity, props.brushSize, props.symmetry);
+    const picked = skin.paint(hit, props.tool, props.color, props.shadingOpacity, props.brushSize, props.symmetry, props.brush);
     if (picked) props.onPick(picked);
   };
   const pair = () => {
@@ -337,6 +362,7 @@ export const Editor2D = forwardRef<Editor2DHandle, Props>(function Editor2D(prop
     <div className="texture-sheet" style={{ width: SIZE * view.zoom, height: SIZE * view.zoom, transform: `translate(-50%, -50%) translate(${view.offset.x}px, ${view.offset.y}px)` }}>
       <div className="texture-ruler"><span>0</span><span>16</span><span>32</span><span>48</span><span>64 px</span></div>
       <canvas ref={canvas} data-testid="canvas-2d" tabIndex={0}
+        aria-description={props.linkedHit ? `关联像素：${props.linkedHit.x}, ${props.linkedHit.y}` : undefined}
         aria-label={interaction === 'pan' ? '2D 皮肤画布，方向键平移' : props.tool === 'line' ? '2D 皮肤画布，空格确定起点和终点，方向键移动，Esc 取消' : '2D 皮肤画布，方向键移动，空格绘制'} className="texture-canvas"
         style={{ width: SIZE * view.zoom, height: SIZE * view.zoom }} onKeyDown={onKeyDown} onBlur={() => { if (keyboardLine.current) finishPaint(); }} />
     </div>

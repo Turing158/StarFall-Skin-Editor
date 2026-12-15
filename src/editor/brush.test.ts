@@ -1,13 +1,139 @@
 import { describe, expect, it } from 'vitest';
 import { SkinDocument } from './document';
-import { brushBounds, clampBrushSize } from './brush';
+import { brushBounds, brushOutline, clampBrushSize, visitStroke } from './brush';
+import type { BrushType } from './brush';
 import { facesFor, SIZE } from './skin';
 import type { Face } from './skin';
+import { mirroredFace, mirroredPixel } from './symmetry';
 
 const front = facesFor('head', 'base', 'classic').find(face => face.name === 'front')!;
 const hit = (x: number, y: number, face: Face = front) => ({ x, y, face });
 const empty = () => new Uint8ClampedArray(SIZE * SIZE * 4);
 const pixel = (pixels: Uint8ClampedArray, x: number, y: number) => Array.from(pixels.slice((y * SIZE + x) * 4, (y * SIZE + x) * 4 + 4));
+
+describe('brush types', () => {
+  it('uses a circular footprint and keeps the center unchanged when clipped at a face edge', () => {
+    const doc = new SkinDocument(empty());
+    doc.paint(hit(11, 11), 'brush', '#123456', 20, 5, undefined, { type: 'circle', noise: 20 });
+    doc.endStroke();
+    expect(doc.pixels.filter((value, i) => i % 4 === 3 && value > 0)).toHaveLength(21);
+    expect(doc.sample(9, 9)).toBeNull();
+    expect(doc.sample(11, 9)).toBe('#123456');
+    expect(doc.sample(9, 11)).toBe('#123456');
+    doc.undo();
+    doc.paint(hit(8, 8), 'brush', '#123456', 20, 5, undefined, { type: 'circle', noise: 20 });
+    doc.endStroke();
+    expect(doc.sample(10, 10)).toBeNull();
+    expect(doc.sample(10, 9)).toBe('#123456');
+    expect(doc.sample(7, 8)).toBeNull();
+    doc.undo();
+    doc.paint(hit(11, 11), 'brush', '#123456', 20, 3, undefined, { type: 'circle', noise: 20 });
+    doc.endStroke();
+    expect(doc.sample(10, 10)).toBeNull();
+    expect(doc.sample(11, 10)).toBe('#123456');
+    expect(doc.pixels.filter((value, i) => i % 4 === 3 && value > 0)).toHaveLength(5);
+  });
+
+  it('keeps dither holes on the same pixels through overlapping stamps and an interpolated drag', () => {
+    const doc = new SkinDocument(empty());
+    const brush = { type: 'dither', noise: 20 } as const;
+    for (const x of [9, 14, 9]) doc.paint(hit(x, 11), 'brush', '#ABCDEF80', 20, 5, undefined, brush);
+    doc.endStroke();
+    for (let y = 9; y <= 13; y++) for (let x = 8; x <= 15; x++) {
+      expect(pixel(doc.pixels, x, y)).toEqual((x + y) % 2 === 0 ? [171, 205, 239, 128] : [0, 0, 0, 0]);
+    }
+    doc.undo();
+    expect(doc.pixels).toEqual(empty());
+    expect(doc.getSnapshot().canUndo).toBe(false);
+  });
+
+  it.each(['square', 'circle', 'noise', 'dither'] as const)('%s previews exactly its committed pixels in either view, preserving alpha and history', type => {
+    for (const owner of ['2d', '3d'] as const) {
+      const doc = new SkinDocument(empty());
+      const snapshot = doc.getSnapshot();
+      const brush = { type, noise: 45 };
+      doc.previewHover(owner, hit(11, 11), 'brush', '#8090A080', 20, 5, undefined, brush);
+      const preview = doc.getDisplayPixels().slice();
+      expect(doc.getSnapshot()).toBe(snapshot);
+      expect(doc.pixels).toEqual(empty());
+      doc.paint(hit(11, 11), 'brush', '#8090A080', 20, 5, undefined, brush);
+      doc.paint(hit(11, 11), 'brush', '#8090A080', 20, 5, undefined, brush);
+      doc.endStroke();
+      expect(doc.pixels).toEqual(preview);
+      expect(doc.pixels.filter((_, index) => index % 4 === 3).every(alpha => alpha === 0 || alpha === 128)).toBe(true);
+      if (type === 'noise') {
+        const colors = new Set<string>();
+        for (let y = 9; y <= 13; y++) for (let x = 9; x <= 13; x++) colors.add(pixel(doc.pixels, x, y).join(','));
+        expect(colors.size).toBeGreaterThan(10);
+      }
+      doc.undo();
+      expect(doc.pixels).toEqual(empty());
+      expect(doc.getSnapshot().canUndo).toBe(false);
+      doc.redo();
+      expect(doc.pixels).toEqual(preview);
+    }
+  });
+
+  it.each(['classic', 'slim'] as const)('%s clips and mirrors every brush in both arm layers without crossing faces', model => {
+    for (const layer of ['base', 'outer'] as const) for (const type of ['square', 'circle', 'noise', 'dither'] as const) {
+      const source = facesFor('rightArm', layer, model).find(face => face.name === 'front')!;
+      const target = mirroredFace(source, model, 'full')!;
+      const doc = new SkinDocument(empty());
+      doc.replaceInitial(empty(), 'Test', model, 'full');
+      const stamp = hit(source.x, source.y + 4, source);
+      doc.paint(stamp, 'brush', '#8090A080', 20, 5, { enabled: true }, { type, noise: 60 });
+      doc.endStroke();
+      for (let y = source.y; y < source.y + source.height; y++) for (let x = source.x; x < source.x + source.width; x++) {
+        const mirror = mirroredPixel(x, y, source, target);
+        expect(pixel(doc.pixels, x, y)).toEqual(pixel(doc.pixels, mirror.x, mirror.y));
+      }
+      for (let i = 0; i < SIZE * SIZE; i++) {
+        if (!doc.pixels[i * 4 + 3]) continue;
+        const x = i % SIZE, y = Math.floor(i / SIZE);
+        expect([source, target].some(face => x >= face.x && x < face.x + face.width && y >= face.y && y < face.y + face.height)).toBe(true);
+      }
+      doc.undo(); expect(doc.pixels).toEqual(empty());
+    }
+  });
+
+  it('keeps noise stable across pointer sampling rates and responds to strength changes without modifying alpha', () => {
+    const stroke = (xs: number[], noise: number) => {
+      const doc = new SkinDocument(empty());
+      for (const x of xs) doc.paint(hit(x, 11), 'brush', '#8090A080', 20, 3, undefined, { type: 'noise', noise });
+      doc.endStroke(); return doc.pixels;
+    };
+    expect(stroke([9, 14], 40)).toEqual(stroke([9, 10, 11, 12, 13, 14, 9], 40));
+    const subtle = stroke([9, 14], 10), strong = stroke([9, 14], 90);
+    expect(subtle).not.toEqual(strong);
+    expect(subtle.filter((_, i) => i % 4 === 3)).toEqual(strong.filter((_, i) => i % 4 === 3));
+  });
+
+  it('outlines the same covered pixels, including circular corners, dither holes and clipped edges', () => {
+    for (const type of ['circle', 'dither'] as BrushType[]) {
+      const target = hit(8, 8);
+      const covered = new Set<string>();
+      visitStroke(target, target, 5, (x, y) => covered.add(`${x},${y}`), type);
+      for (const [x1, y1, x2, y2] of brushOutline(target, 5, type)) {
+        const a = x1 === x2 ? `${x1 - 1},${y1}` : `${x1},${y1 - 1}`;
+        const b = `${x1},${y1}`;
+        expect(Number(covered.has(a)) + Number(covered.has(b))).toBe(1);
+        expect(Math.abs(x1 - x2) + Math.abs(y1 - y2)).toBe(1);
+      }
+    }
+  });
+
+  it('keeps pencil, eraser and lines square regardless of the selected brush type', () => {
+    const doc = new SkinDocument(empty());
+    const brush = { type: 'dither', noise: 100 } as const;
+    doc.paint(hit(11, 12), 'pencil', '#AABBCC', 20, 5, undefined, brush);
+    doc.endStroke(); expect(doc.sample(11, 12)).toBe('#AABBCC');
+    doc.paint(hit(11, 11), 'line', '#AABBCC', 20, 3, undefined, brush);
+    doc.paint(hit(13, 11), 'line', '#AABBCC', 20, 3, undefined, brush);
+    doc.commitLine(); expect(doc.sample(10, 11)).toBe('#AABBCC');
+    doc.paint(hit(11, 11), 'eraser', '#000000', 20, 3, undefined, brush);
+    doc.endStroke(); expect(doc.sample(10, 11)).toBeNull();
+  });
+});
 
 describe('square brushes', () => {
   it('clamps size, centers odd sizes and consistently anchors even sizes', () => {

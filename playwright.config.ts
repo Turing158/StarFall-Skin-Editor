@@ -9,6 +9,8 @@ export default defineConfig({
   projects: [
     { name: 'editor', testMatch: 'editor.spec.ts' },
     { name: 'preview', testMatch: 'preview.spec.ts' },
+    { name: 'split', testMatch: 'split.spec.ts', use: { hasTouch: true } },
+    { name: 'brushes', testMatch: 'brushes.spec.ts', use: { hasTouch: true } },
     { name: 'showcase', testMatch: 'showcase.spec.ts' },
     { name: 'responsive', testMatch: 'responsive.spec.ts', use: { hasTouch: true } },
     { name: 'touch', testMatch: 'touch.spec.ts', use: { hasTouch: true } },
